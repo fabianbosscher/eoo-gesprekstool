@@ -12,6 +12,7 @@ const SHORT_FORMATTER = new Intl.DateTimeFormat('nl-NL', {
 
 export function formatDateNL(input: Date | string, style: 'long' | 'short' = 'long'): string {
   const date = typeof input === 'string' ? new Date(input) : input
+  if (isNaN(date.getTime())) return ''
   return style === 'long' ? LONG_FORMATTER.format(date) : SHORT_FORMATTER.format(date)
 }
 

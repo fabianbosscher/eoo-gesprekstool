@@ -2,19 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
 import { renderReportPDF } from '@/lib/pdf'
-import type { ReportContent } from '@/lib/types'
+import { OWNER_SELECT, pdfFilename, toReportView } from '@/lib/report-view'
 
 export const runtime = 'nodejs'
-
-function slugifyFilename(input: string): string {
-  return input
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80)
-}
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
@@ -26,7 +16,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
 
   const report = await prisma.report.findUnique({
     where: { slug },
-    include: { user: { select: { name: true, bookingUrl: true } } },
+    include: { user: { select: OWNER_SELECT } },
   })
   if (!report) return NextResponse.json({ error: 'Rapport niet gevonden' }, { status: 404 })
 
@@ -39,23 +29,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
     return NextResponse.json({ error: 'Onjuist wachtwoord' }, { status: 401 })
   }
 
-  const pdfBuffer = await renderReportPDF({
-    title: report.title,
-    clientName: report.clientName,
-    meetingDate: report.meetingDate,
-    content: JSON.parse(report.content) as ReportContent,
-    creatorName: report.creatorLabel ?? report.user?.name ?? null,
-    bookingUrl: report.showBooking ? report.user?.bookingUrl ?? null : null,
-  })
-
-  const filename = `EOO-gespreksverslag-${slugifyFilename(report.clientName)}.pdf`
-  const body = new Uint8Array(pdfBuffer)
+  const view = toReportView(report)
+  const body = new Uint8Array(await renderReportPDF(view))
 
   return new NextResponse(body, {
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Disposition': `attachment; filename="${pdfFilename(view)}"`,
       'Cache-Control': 'private, no-store',
     },
   })

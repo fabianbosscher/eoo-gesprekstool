@@ -1,26 +1,174 @@
 import Anthropic from '@anthropic-ai/sdk'
-import type { ReportContent } from './types'
+import type { OfferMode, ReportContent, TemplateId } from './types'
+import { getTemplate, type TemplateDef } from './templates'
+import { defaultContact, normalizeContent, type OwnerProfile } from './content'
 
 const client = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 })
 
-const SYSTEM_PROMPT = `Je bent een assistent die gespreksverslagen maakt voor Easy Office Online, een dienstverlener voor MKB-bedrijven.
+const MODEL = 'claude-sonnet-4-6'
+const TOOL_NAME = 'verslag_opslaan'
 
-Je ontvangt een ruwe transcriptie van een klantgesprek en genereert daaruit een gestructureerd JSON-rapport.
+const SYSTEM_PROMPT = `Je schrijft gespreksverslagen namens Easy Office Online (EOO), de ICT-partner voor het MKB: digitale werkplekken, internet en telefonie, alles onder één dak. Het verslag gaat naar de klant.
 
-Richtlijnen:
-- Schrijf professioneel maar toegankelijk Nederlands
-- Wees concreet en specifiek — gebruik namen, data en bedragen uit de transcriptie
-- Destilleer de essentie: wat is er besproken, wat zijn de afspraken, wat zijn de next steps
-- Als informatie ontbreekt, gebruik dan een lege string of lege array — verzin niets
-- Schat de gespreksduur in op basis van de transcriptie (bijv. "~45 min")
-- Het dealValue veld is het totale offertebedrag, of leeg als er geen offerte was
-- Cluster de gesprekshighlights per dienst-categorie. Gebruik als "title" één van deze vaste categorieën: "Algemeen", "Telefonie", "Internet", "Netwerk", "Werkplekken", "Overig". Sla categorieën zonder besproken inhoud volledig over (geen lege items). De "content" is een samenhangende beschrijving van wat er binnen die categorie besproken is.
+Schrijfstijl (EOO-huisstijl):
+- Schrijf zoals je praat: korte, actieve zinnen in helder Nederlands. Geen jargon; leg een afkorting kort uit als die echt nodig is.
+- "We" en "wij" zijn Easy Office Online. Spreek de klant aan met "jullie" (de organisatie) of "je".
+- Vriendelijk en positief. Knelpunten benoem je eerlijk en oplossingsgericht.
+- Geen emoji en geen opsommingstekens of streepjes aan het begin van een punt; de opmaak zet zelf bullets.
 
-Geef ALLEEN de JSON terug, zonder markdown code blocks, geen uitleg, geen json prefix.`
+Kort en krachtig:
+- Samenvatting: hooguit 3 zinnen.
+- Belangrijkste punten: 3 tot 5, elk één zin van hooguit 15 woorden.
+- Besproken punten: per categorie 1 tot 4 punten, elk één zin van hooguit 15 woorden. Liever één scherp punt dan drie vage. Zeg niet twee keer hetzelfde in verschillende onderdelen.
+- Onderdelen (sections): een intro van hooguit één zin (mag leeg) en 2 tot 5 punten van hooguit 20 woorden.
+- Volgende stappen en actiepunten: concreet, met wie en wanneer als dat in het gesprek genoemd is.
 
-export type OfferMode = 'auto' | 'yes' | 'no'
+Feiten:
+- Gebruik alleen wat in de transcriptie staat. Verzin niets: geen namen, functies, bedragen of data. Ontbreekt iets, laat het veld dan leeg of geef een lege lijst.
+- Deelnemers: iedereen die aan het gesprek deelnam. Medewerkers van Easy Office Online krijgen als bedrijf "Easy Office Online".
+- De statistiek "Deelnemers" is het aantal personen in je deelnemerslijst.
+
+Woordcontrole:
+De transcriptie komt van spraakherkenning, die namen en vaktermen vaak verkeerd verstaat. Zet in uncertainTerms de woorden in je verslag waar je aan twijfelt: namen van personen, bedrijven, producten of plaatsen, en termen die vreemd klinken of in verschillende spellingen voorkomen. Schrijf "term" precies zoals het in jouw verslag staat en "suggestion" als je beste gok voor de juiste schrijfwijze (hetzelfde woord als je het niet weet). Hooguit 10, alleen echte twijfelgevallen.`
+
+const stringList = (description: string) => ({
+  type: 'array',
+  description,
+  items: { type: 'string' },
+})
+
+function buildTool(template: TemplateDef): Anthropic.Tool {
+  return {
+    name: TOOL_NAME,
+    description: 'Sla het gespreksverslag op in de vaste structuur.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string', description: 'Samenvatting van het gesprek, hooguit 3 zinnen.' },
+        keyTakeaways: stringList('3 tot 5 belangrijkste punten, elk één korte zin.'),
+        stats: {
+          type: 'array',
+          description: 'Kerncijfers, precies deze labels in deze volgorde.',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', enum: template.stats.map((s) => s.label) },
+              value: { type: 'string' },
+            },
+            required: ['label', 'value'],
+          },
+        },
+        participants: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              role: { type: 'string', description: 'Functie, leeg als onbekend.' },
+              company: { type: 'string', description: 'Bedrijf, leeg als onbekend.' },
+            },
+            required: ['name', 'role', 'company'],
+          },
+        },
+        sections: {
+          type: 'array',
+          description: 'De onderdelen van dit soort gesprek.',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', enum: template.sections.map((s) => s.id) },
+              intro: { type: 'string', description: 'Hooguit één zin, mag leeg.' },
+              points: stringList('2 tot 5 korte punten.'),
+            },
+            required: ['id', 'intro', 'points'],
+          },
+        },
+        highlights: {
+          type: 'array',
+          description: 'Per categorie 1 tot 4 korte punten. Alleen categorieën waar echt iets over gezegd is.',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', enum: template.categories },
+              points: stringList('1 tot 4 korte punten.'),
+            },
+            required: ['title', 'points'],
+          },
+        },
+        offer: {
+          type: 'object',
+          properties: {
+            intro: { type: 'string' },
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  description: { type: 'string' },
+                  price: { type: 'string', description: 'Alleen als het bedrag genoemd is, anders leeg.' },
+                },
+                required: ['description', 'price'],
+              },
+            },
+            total: { type: 'string' },
+            validity: { type: 'string' },
+          },
+          required: ['intro', 'items', 'total', 'validity'],
+        },
+        nextSteps: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              step: { type: 'string' },
+              owner: { type: 'string', description: 'Wie het oppakt, leeg als onbekend.' },
+              date: { type: 'string', description: 'Wanneer, leeg als onbekend.' },
+            },
+            required: ['step', 'owner', 'date'],
+          },
+        },
+        actionItems: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              action: { type: 'string' },
+              owner: { type: 'string' },
+              deadline: { type: 'string' },
+            },
+            required: ['action', 'owner', 'deadline'],
+          },
+        },
+        uncertainTerms: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              term: { type: 'string' },
+              suggestion: { type: 'string' },
+              reason: { type: 'string', description: 'Waarom je twijfelt, in een paar woorden.' },
+            },
+            required: ['term', 'suggestion', 'reason'],
+          },
+        },
+      },
+      required: [
+        'summary',
+        'keyTakeaways',
+        'stats',
+        'participants',
+        'sections',
+        'highlights',
+        'offer',
+        'nextSteps',
+        'actionItems',
+        'uncertainTerms',
+      ],
+    },
+  }
+}
 
 export interface KnownContactHint {
   name: string
@@ -30,122 +178,131 @@ export interface KnownContactHint {
 }
 
 export interface ProcessOptions {
-  offerMode?: OfferMode
+  template: TemplateId
+  offerMode: OfferMode
   extraInstructions?: string
   knownContacts?: KnownContactHint[]
+  owner?: OwnerProfile | null
 }
 
-function buildKnownContactsBlock(contacts: KnownContactHint[] | undefined): string {
-  if (!contacts || contacts.length === 0) return ''
+function offerInstruction(mode: OfferMode): string {
+  if (mode === 'yes') {
+    return 'Neem een offerte op: vul "offer" met de besproken diensten. Zet een bedrag alleen bij een item als het in het gesprek genoemd is; laat het anders leeg, dan vult de collega het aan.'
+  }
+  if (mode === 'no') {
+    return 'Geen offerte: laat intro, total en validity leeg en geef een lege lijst items.'
+  }
+  return 'Vul "offer" alleen als er in het gesprek echt een voorstel of bedragen zijn besproken. Anders alles leeg.'
+}
+
+function knownContactsBlock(contacts: KnownContactHint[] | undefined): string {
+  if (!contacts?.length) return ''
   const lines = contacts.map((c) => {
     const parts = [`Naam: ${c.name}`, `Functie: ${c.role}`]
     if (c.company) parts.push(`Bedrijf: ${c.company}`)
     if (c.notes) parts.push(`Notitie: ${c.notes}`)
     return `- ${parts.join(' · ')}`
   })
-  return `\n\nBekende contactpersonen (gebruik deze exacte functie en bedrijf als je de persoon herkent in de transcriptie, ook als hun functie daar anders of niet genoemd wordt):\n${lines.join('\n')}`
+  return `\n\nBekende personen. Herken je iemand in de transcriptie, gebruik dan precies deze functie en dit bedrijf:\n${lines.join('\n')}`
 }
 
-function buildOptionsBlock(options: ProcessOptions): string {
-  const lines: string[] = []
+function buildUserPrompt(
+  transcription: string,
+  clientName: string,
+  clientEmail: string,
+  template: TemplateDef,
+  options: ProcessOptions
+): string {
+  const sectionLines = template.sections
+    .map((s) => `  - "${s.id}" (${s.title}): ${s.guidance}.`)
+    .join('\n')
+  const statLines = template.stats.map((s) => `  - ${s.label}: ${s.guidance}.`).join('\n')
+  const extra = options.extraInstructions?.trim()
 
-  if (options.offerMode === 'yes') {
-    lines.push(
-      '- Offerte: BRENG ALTIJD een offerte uit. Vul het "offer" object volledig in met concrete items en bedragen. Als de transcriptie geen prijzen noemt, maak dan een redelijke schatting op basis van het besproken werk en geef dat aan in "intro".'
-    )
-  } else if (options.offerMode === 'no') {
-    lines.push(
-      '- Offerte: BRENG GEEN offerte uit. Vul het "offer" object met lege waarden: intro = "", items = [], total = "", validity = "". Zet ook dealValue op "€0".'
-    )
-  } else {
-    lines.push(
-      '- Offerte: alleen invullen als er in de transcriptie daadwerkelijk een offerte of bedragen zijn besproken. Anders alle offer-velden leeg laten.'
-    )
-  }
+  return `Soort gesprek: ${template.label}
+${template.purpose}
 
-  if (options.extraInstructions?.trim()) {
-    lines.push(`- Extra instructies van de agent: ${options.extraInstructions.trim()}`)
-  }
+Klant (contactpersoon): ${clientName}
+E-mail klant: ${clientEmail}
 
-  return lines.length ? `\n\nAanvullende instructies voor dit rapport:\n${lines.join('\n')}` : ''
+<transcriptie>
+${transcription}
+</transcriptie>${knownContactsBlock(options.knownContacts)}
+
+Maak het verslag en sla het op met de tool "${TOOL_NAME}".
+
+Onderdelen voor een ${template.label.toLowerCase()}:
+${sectionLines}
+
+"${template.highlightsTitle}" (highlights): ${template.highlightsGuidance}. Categorieën: ${template.categories.join(', ')}.
+
+Kerncijfers (stats), in deze volgorde:
+${statLines}
+
+Offerte: ${offerInstruction(options.offerMode)}${extra ? `\n\nExtra instructies van de collega die dit verslag maakt: ${extra}` : ''}`
 }
 
 export async function processTranscription(
   transcription: string,
-  contactName: string,
-  contactEmail: string,
-  options: ProcessOptions = {}
+  clientName: string,
+  clientEmail: string,
+  options: ProcessOptions
 ): Promise<ReportContent> {
-  const optionsBlock = buildOptionsBlock(options)
-  const contactsBlock = buildKnownContactsBlock(options.knownContacts)
+  const template = getTemplate(options.template)
+  const tool = buildTool(template)
 
   const message = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 4096,
+    model: MODEL,
+    max_tokens: 8192,
+    system: SYSTEM_PROMPT,
+    tools: [tool],
+    tool_choice: { type: 'tool', name: TOOL_NAME },
     messages: [
       {
         role: 'user',
-        content: `Verwerk deze gespreksopname naar een gestructureerd rapport.
-
-Contactpersoon klant: ${contactName}
-E-mail klant: ${contactEmail}
-
-Transcriptie:
----
-${transcription}
----${contactsBlock}${optionsBlock}
-
-Genereer een JSON object met deze exacte structuur:
-{
-  "overview": {
-    "summary": "2-3 zinnen samenvatting van het gesprek",
-    "keyTakeaways": ["takeaway 1", "takeaway 2", "takeaway 3", "takeaway 4"],
-    "stats": {
-      "duration": "~40 min",
-      "participants": 2,
-      "appointmentsPlanned": 0,
-      "dealValue": "€0"
-    }
-  },
-  "participants": [
-    {"name": "naam", "role": "functie", "company": "bedrijfsnaam"}
-  ],
-  "proposition": "Beschrijving van wat Easy Office Online aanbiedt, relevant voor dit gesprek",
-  "highlights": [
-    {"title": "Algemeen", "content": "Wat er in deze categorie besproken is"},
-    {"title": "Telefonie", "content": "..."}
-  ],
-  "collaboration": "Beschrijving van de samenwerkingsmogelijkheden die besproken zijn",
-  "offer": {
-    "intro": "Korte intro bij de offerte",
-    "items": [
-      {"description": "Dienst of product", "price": "€ bedrag"}
-    ],
-    "total": "€ totaal",
-    "validity": "Geldig tot datum of periode"
-  },
-  "actionItems": [
-    {"owner": "naam", "action": "actie", "deadline": "datum of termijn"}
-  ],
-  "nextSteps": [
-    {"step": "stap", "date": "datum", "owner": "naam"}
-  ],
-  "contact": {
-    "name": "naam EOO contactpersoon",
-    "role": "functie",
-    "email": "e-mail",
-    "phone": "telefoonnummer",
-    "company": "Easy Office Online",
-    "website": "www.easyofficeonline.nl"
-  }
-}`,
+        content: buildUserPrompt(transcription, clientName, clientEmail, template, options),
       },
     ],
-    system: SYSTEM_PROMPT,
   })
 
-  const text = message.content[0].type === 'text' ? message.content[0].text : ''
+  if (message.stop_reason === 'max_tokens') {
+    throw new Error('Het verslag werd te lang. Probeer het opnieuw of kort de transcriptie in.')
+  }
 
-  const cleaned = text.trim().replace(/^```json\s*/i, '').replace(/```\s*$/, '')
-  return JSON.parse(cleaned) as ReportContent
+  const block = message.content.find((b) => b.type === 'tool_use')
+  if (!block || block.type !== 'tool_use') {
+    throw new Error('Claude gaf geen verslag terug.')
+  }
+
+  const input = (block.input ?? {}) as Record<string, unknown>
+  const rawSections = Array.isArray(input.sections) ? (input.sections as Record<string, unknown>[]) : []
+  const rawStats = Array.isArray(input.stats) ? (input.stats as Record<string, unknown>[]) : []
+
+  // Vaste volgorde en titels uit het sjabloon; ontbrekende onderdelen blijven leeg zodat de agent ze kan vullen.
+  const sections = template.sections.map((def) => {
+    const found = rawSections.find((s) => s?.id === def.id) ?? {}
+    return { id: def.id, title: def.title, intro: found.intro ?? '', points: found.points ?? [] }
+  })
+  const stats = template.stats.map((def) => {
+    const found = rawStats.find((s) => s?.label === def.label)
+    const value = typeof found?.value === 'string' ? found.value : ''
+    return { label: def.label, value }
+  })
+
+  return normalizeContent(
+    {
+      schemaVersion: 2,
+      overview: { summary: input.summary, keyTakeaways: input.keyTakeaways, stats },
+      participants: input.participants,
+      sections,
+      highlights: input.highlights,
+      offer: input.offer,
+      nextSteps: input.nextSteps,
+      actionItems: input.actionItems,
+      contact: defaultContact(options.owner),
+      cover: {},
+      uncertainTerms: input.uncertainTerms,
+    },
+    { template: template.id, owner: options.owner }
+  )
 }

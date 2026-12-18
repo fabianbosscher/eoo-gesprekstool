@@ -3,15 +3,21 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 
+const PROFILE_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  jobTitle: true,
+  phone: true,
+  bookingUrl: true,
+} as const
+
 export async function GET() {
   const session = await getServerSession(authOptions)
   if (!session) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
   const userId = (session.user as { id?: string }).id!
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true, name: true, email: true, jobTitle: true, bookingUrl: true },
-  })
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: PROFILE_SELECT })
 
   return NextResponse.json({ user })
 }
@@ -21,24 +27,26 @@ export async function PATCH(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
   const userId = (session.user as { id?: string }).id!
-  const { name, jobTitle, bookingUrl } = await req.json()
+  const { name, jobTitle, phone, bookingUrl } = await req.json()
 
-  const data: { name?: string; jobTitle?: string | null; bookingUrl?: string | null } = {}
+  const optional = (value: unknown) => {
+    if (typeof value !== 'string') return undefined
+    const trimmed = value.trim()
+    return trimmed.length ? trimmed : null
+  }
+
+  const data: {
+    name?: string
+    jobTitle?: string | null
+    phone?: string | null
+    bookingUrl?: string | null
+  } = {}
   if (typeof name === 'string' && name.trim()) data.name = name.trim()
-  if (typeof jobTitle === 'string') {
-    const trimmed = jobTitle.trim()
-    data.jobTitle = trimmed.length ? trimmed : null
-  }
-  if (typeof bookingUrl === 'string') {
-    const trimmed = bookingUrl.trim()
-    data.bookingUrl = trimmed.length ? trimmed : null
-  }
+  if (optional(jobTitle) !== undefined) data.jobTitle = optional(jobTitle)
+  if (optional(phone) !== undefined) data.phone = optional(phone)
+  if (optional(bookingUrl) !== undefined) data.bookingUrl = optional(bookingUrl)
 
-  const user = await prisma.user.update({
-    where: { id: userId },
-    data,
-    select: { id: true, name: true, email: true, jobTitle: true, bookingUrl: true },
-  })
+  const user = await prisma.user.update({ where: { id: userId }, data, select: PROFILE_SELECT })
 
   return NextResponse.json({ user })
 }

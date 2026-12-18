@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
+import { OWNER_SELECT, toReportView } from '@/lib/report-view'
 
-// Validate password and return report content
+// Controleert de toegangscode en geeft het rapport terug
 export async function POST(req: NextRequest) {
   const { slug, password } = await req.json()
 
@@ -12,7 +13,7 @@ export async function POST(req: NextRequest) {
 
   const report = await prisma.report.findUnique({
     where: { slug },
-    include: { user: { select: { name: true, bookingUrl: true } } },
+    include: { user: { select: OWNER_SELECT } },
   })
 
   if (!report) {
@@ -28,12 +29,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Onjuist wachtwoord' }, { status: 401 })
   }
 
-  return NextResponse.json({
-    title: report.title,
-    clientName: report.clientName,
-    meetingDate: report.meetingDate,
-    content: JSON.parse(report.content),
-    creatorName: report.creatorLabel ?? report.user?.name ?? null,
-    bookingUrl: report.showBooking ? report.user?.bookingUrl ?? null : null,
-  })
+  return NextResponse.json(toReportView(report))
 }

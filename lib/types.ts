@@ -1,24 +1,42 @@
+export type TemplateId = 'kennismaking' | 'sitesurvey' | 'evaluatie'
+
+export type OfferMode = 'auto' | 'yes' | 'no'
+
 export interface ReportParticipant {
   name: string
   role: string
   company: string
 }
 
+export interface ReportStat {
+  label: string
+  value: string
+}
+
+// Een sjabloon-specifiek onderdeel, bijv. "Wat jullie zoeken" of "Ons advies".
+export interface ReportSection {
+  id: string
+  title: string
+  intro: string
+  points: string[]
+}
+
+// Besproken punten per categorie (Telefonie, Internet, ...), als korte bullets.
 export interface ReportHighlight {
   title: string
-  content: string
+  points: string[]
 }
 
 export interface ReportActionItem {
-  owner: string
   action: string
+  owner: string
   deadline: string
 }
 
 export interface ReportNextStep {
   step: string
   date: string
-  owner?: string
+  owner: string
 }
 
 export interface ReportOfferItem {
@@ -26,35 +44,50 @@ export interface ReportOfferItem {
   price: string
 }
 
+export interface ReportOffer {
+  intro: string
+  items: ReportOfferItem[]
+  total: string
+  validity: string
+}
+
+export interface ReportContact {
+  name: string
+  role: string
+  email: string
+  phone: string
+  website: string
+}
+
+// Alleen overschrijvingen: een lege waarde betekent "gebruik de standaard".
+export interface ReportCover {
+  eyebrow: string
+  subtitle: string
+  forValue: string
+  footer: string
+}
+
+// Woorden die de spraakherkenning mogelijk verkeerd heeft verstaan.
+export interface UncertainTerm {
+  term: string
+  suggestion: string
+  reason: string
+}
+
 export interface ReportContent {
+  schemaVersion: 2
   overview: {
     summary: string
     keyTakeaways: string[]
-    stats: {
-      duration: string
-      participants: number
-      appointmentsPlanned: number
-      dealValue: string
-    }
+    stats: ReportStat[]
   }
   participants: ReportParticipant[]
-  proposition: string
+  sections: ReportSection[]
   highlights: ReportHighlight[]
-  collaboration: string
-  offer: {
-    intro: string
-    items: ReportOfferItem[]
-    total: string
-    validity: string
-  }
-  actionItems: ReportActionItem[]
+  offer: ReportOffer
   nextSteps: ReportNextStep[]
-  contact: {
-    name: string
-    role: string
-    email: string
-    phone: string
-    company: string
-    website: string
-  }
+  actionItems: ReportActionItem[]
+  contact: ReportContact
+  cover: Partial<ReportCover>
+  uncertainTerms: UncertainTerm[]
 }

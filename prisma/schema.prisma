@@ -15,6 +15,7 @@ model User {
   password       String
   role           String         @default("agent")
   jobTitle       String?
+  phone          String?
   bookingUrl     String?
   createdAt      DateTime       @default(now())
   reports        Report[]
@@ -24,6 +25,7 @@ model User {
 model Report {
   id           String         @id @default(cuid())
   slug         String         @unique
+  template     String         @default("kennismaking")
   title        String
   clientName   String
   clientEmail  String
@@ -61,4 +63,12 @@ model KnownContact {
   updatedAt DateTime @default(now()) @updatedAt
 
   @@index([name])
+}
+
+// Woorden die de spraakherkenning vaak verkeerd verstaat, en hoe ze wél gespeld worden.
+model WordCorrection {
+  id        String   @id @default(cuid())
+  wrong     String   @unique
+  correct   String
+  createdAt DateTime @default(now())
 }

@@ -2,6 +2,17 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { cleanContent, normalizeContent } from '@/lib/content'
+import { getTemplate, isTemplateId } from '@/lib/templates'
+
+const OWNER_FIELDS = {
+  id: true,
+  name: true,
+  jobTitle: true,
+  email: true,
+  phone: true,
+  bookingUrl: true,
+} as const
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -12,7 +23,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const report = await prisma.report.findUnique({
     where: { id },
     include: {
-      user: { select: { id: true, name: true, bookingUrl: true } },
+      user: { select: OWNER_FIELDS },
       editors: {
         include: { user: { select: { id: true, name: true, email: true } } },
       },
@@ -21,10 +32,13 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   if (!report) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
 
+  const template = getTemplate(report.template).id
+
   return NextResponse.json({
     report: {
       id: report.id,
       slug: report.slug,
+      template,
       title: report.title,
       clientName: report.clientName,
       clientEmail: report.clientEmail,
@@ -33,7 +47,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       sentAt: report.sentAt,
       showBooking: report.showBooking,
       creatorLabel: report.creatorLabel,
-      content: JSON.parse(report.content),
+      content: normalizeContent(JSON.parse(report.content), { template, owner: report.user }),
       userId: report.userId,
       user: report.user,
       editorIds: report.editors.map((e) => e.userId),
@@ -53,7 +67,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const existing = await prisma.report.findUnique({
     where: { id },
-    include: { editors: { select: { userId: true } } },
+    include: {
+      editors: { select: { userId: true } },
+      user: { select: OWNER_FIELDS },
+    },
   })
   if (!existing) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
 
@@ -68,6 +85,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const body = await req.json()
   const data: {
+    template?: string
     title?: string
     clientName?: string
     clientEmail?: string
@@ -77,6 +95,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     content?: string
   } = {}
 
+  if (isTemplateId(body.template)) data.template = body.template
   if (typeof body.title === 'string' && body.title.trim()) data.title = body.title.trim()
   if (typeof body.clientName === 'string' && body.clientName.trim()) data.clientName = body.clientName.trim()
   if (typeof body.clientEmail === 'string' && body.clientEmail.trim()) data.clientEmail = body.clientEmail.trim()
@@ -89,7 +108,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const trimmed = body.creatorLabel.trim()
     data.creatorLabel = trimmed.length ? trimmed : null
   }
-  if (body.content && typeof body.content === 'object') data.content = JSON.stringify(body.content)
+  if (body.content && typeof body.content === 'object') {
+    const template = getTemplate(data.template ?? existing.template).id
+    const content = cleanContent(normalizeContent(body.content, { template, owner: existing.user }))
+    data.content = JSON.stringify(content)
+  }
 
   await prisma.report.update({ where: { id }, data })
 

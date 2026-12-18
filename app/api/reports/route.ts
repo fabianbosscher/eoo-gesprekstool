@@ -6,6 +6,8 @@ import { sendReportEmail } from '@/lib/email'
 import bcrypt from 'bcryptjs'
 import { nanoid } from 'nanoid'
 import { addDays } from '@/lib/dates'
+import { cleanContent, normalizeContent } from '@/lib/content'
+import { getTemplate } from '@/lib/templates'
 
 // GET: alle rapporten (gedeeld over agents)
 export async function GET() {
@@ -17,6 +19,7 @@ export async function GET() {
     select: {
       id: true,
       slug: true,
+      template: true,
       title: true,
       clientName: true,
       clientEmail: true,
@@ -44,9 +47,13 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
   const userId = (session.user as { id?: string }).id!
-  const user = await prisma.user.findUnique({ where: { id: userId } })
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, jobTitle: true, email: true, phone: true },
+  })
 
   const {
+    template,
     title,
     clientName,
     clientEmail,
@@ -55,27 +62,33 @@ export async function POST(req: NextRequest) {
     content,
     sendEmail,
     showBooking,
+    creatorLabel,
   } = await req.json()
 
   if (!title || !clientName || !clientEmail || !password || !content) {
     return NextResponse.json({ error: 'Verplichte velden ontbreken' }, { status: 400 })
   }
 
+  const templateDef = getTemplate(template)
+  const normalized = cleanContent(normalizeContent(content, { template: templateDef.id, owner: user }))
   const slug = nanoid(10)
   const passwordHash = await bcrypt.hash(password, 10)
   const expiresAt = addDays(new Date(), 60)
+  const label = typeof creatorLabel === 'string' && creatorLabel.trim() ? creatorLabel.trim() : null
 
   const report = await prisma.report.create({
     data: {
       slug,
+      template: templateDef.id,
       title,
       clientName,
       clientEmail,
       meetingDate: new Date(meetingDate),
       passwordHash,
-      content: JSON.stringify(content),
+      content: JSON.stringify(normalized),
       expiresAt,
       showBooking: Boolean(showBooking),
+      creatorLabel: label,
       userId,
     },
   })
@@ -90,7 +103,7 @@ export async function POST(req: NextRequest) {
       reportTitle: title,
       reportUrl,
       password,
-      senderName: user?.name ?? 'Easy Office Online',
+      senderName: label ?? user?.name ?? 'Easy Office Online',
     })
 
     await prisma.report.update({
