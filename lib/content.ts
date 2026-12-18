@@ -5,6 +5,8 @@ import type {
   ReportHighlight,
   ReportSection,
   ReportStat,
+  ReportTerm,
+  TermKind,
   TemplateId,
 } from './types'
 import { getTemplate, sectionPlacement, type TemplateDef } from './templates'
@@ -52,6 +54,19 @@ export function splitSentences(text: string): string[] {
     .filter(Boolean)
 }
 
+const TERM_KINDS: TermKind[] = ['persoon', 'bedrijf', 'product', 'plaats', 'vakterm']
+
+function toTerm(t: Record<string, unknown>): ReportTerm {
+  const kind = TERM_KINDS.find((k) => k === t.kind) ?? 'vakterm'
+  return {
+    term: str(t.term).trim(),
+    kind,
+    uncertain: t.uncertain === true,
+    suggestion: str(t.suggestion).trim(),
+    reason: str(t.reason).trim(),
+  }
+}
+
 export function defaultContact(owner?: OwnerProfile | null): ReportContact {
   return {
     name: owner?.name ?? '',
@@ -79,7 +94,7 @@ export function emptyContent(templateId: TemplateId, owner?: OwnerProfile | null
     actionItems: [],
     contact: defaultContact(owner),
     cover: {},
-    uncertainTerms: [],
+    terms: [],
   }
 }
 
@@ -179,9 +194,7 @@ export function normalizeContent(
       forValue: str(cover.forValue),
       footer: str(cover.footer),
     },
-    uncertainTerms: objList(r.uncertainTerms)
-      .map((t) => ({ term: str(t.term).trim(), suggestion: str(t.suggestion).trim(), reason: str(t.reason) }))
-      .filter((t) => t.term),
+    terms: objList(r.terms).map(toTerm).filter((t) => t.term),
   }
 }
 
@@ -325,7 +338,7 @@ export function replaceInDraft(
   from: string,
   to: string
 ): { draft: ReportDraft; count: number } {
-  const { uncertainTerms, ...rest } = draft.content
+  const { terms, ...rest } = draft.content
   let count = 0
   const replace = (s: string) => {
     count += countTerm(s, from)
@@ -343,11 +356,76 @@ export function replaceInDraft(
       title,
       clientName,
       creatorLabel,
-      content: { ...replaced, uncertainTerms },
+      content: { ...replaced, terms },
     },
   }
 }
 
 export function applyCorrections(text: string, corrections: { wrong: string; correct: string }[]): string {
   return corrections.reduce((acc, c) => replaceTerm(acc, c.wrong, c.correct), text)
+}
+
+const KIND_ORDER: Record<TermKind, number> = { persoon: 0, bedrijf: 1, product: 2, plaats: 3, vakterm: 4 }
+
+// Alle namen en termen: wat Claude vond, aangevuld met deelnemers, hun bedrijven en de klant.
+export function collectTerms(draft: ReportDraft): ReportTerm[] {
+  const seen = new Map<string, ReportTerm>()
+  const add = (term: ReportTerm) => {
+    const key = term.term.trim().toLowerCase()
+    if (key && !seen.has(key)) seen.set(key, term)
+  }
+  draft.content.terms.forEach(add)
+  const derived = (term: string, kind: TermKind): ReportTerm => ({
+    term: term.trim(),
+    kind,
+    uncertain: false,
+    suggestion: '',
+    reason: '',
+  })
+  draft.content.participants.forEach((p) => {
+    add(derived(p.name, 'persoon'))
+    if (p.company !== 'Easy Office Online') add(derived(p.company, 'bedrijf'))
+  })
+  add(derived(draft.clientName, 'persoon'))
+  return [...seen.values()].sort(
+    (a, b) =>
+      Number(b.uncertain) - Number(a.uncertain) ||
+      KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
+      a.term.localeCompare(b.term, 'nl')
+  )
+}
+
+// Voert een reeks aanpassingen overal door en houdt de lijst met termen bij.
+export function applyTermChanges(
+  draft: ReportDraft,
+  changes: { from: string; to: string }[]
+): { draft: ReportDraft; count: number } {
+  let next = draft
+  let count = 0
+  for (const { from, to } of changes) {
+    if (!from.trim() || !to.trim() || from.trim() === to.trim()) continue
+    const result = replaceInDraft(next, from, to)
+    next = result.draft
+    count += result.count
+  }
+  const changed = new Map(changes.map((c) => [c.from.trim().toLowerCase(), c.to.trim()]))
+  const terms = next.content.terms.map((t) => {
+    const to = changed.get(t.term.toLowerCase())
+    return to ? { ...t, term: to, uncertain: false, suggestion: '', reason: '' } : t
+  })
+  return { draft: { ...next, content: { ...next.content, terms } }, count }
+}
+
+// Markeert een twijfelgeval als goedgekeurd.
+export function confirmTerm(draft: ReportDraft, term: string): ReportDraft {
+  const key = term.trim().toLowerCase()
+  return {
+    ...draft,
+    content: {
+      ...draft.content,
+      terms: draft.content.terms.map((t) =>
+        t.term.toLowerCase() === key ? { ...t, uncertain: false, suggestion: '', reason: '' } : t
+      ),
+    },
+  }
 }

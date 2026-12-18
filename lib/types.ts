@@ -67,9 +67,14 @@ export interface ReportCover {
   footer: string
 }
 
-// Woorden die de spraakherkenning mogelijk verkeerd heeft verstaan.
-export interface UncertainTerm {
+export type TermKind = 'persoon' | 'bedrijf' | 'product' | 'plaats' | 'vakterm'
+
+// Namen en termen in het verslag, zodat de agent de schrijfwijze overal in één keer kan aanpassen.
+// uncertain: de spraakherkenning heeft dit mogelijk verkeerd verstaan.
+export interface ReportTerm {
   term: string
+  kind: TermKind
+  uncertain: boolean
   suggestion: string
   reason: string
 }
@@ -89,5 +94,5 @@ export interface ReportContent {
   actionItems: ReportActionItem[]
   contact: ReportContact
   cover: Partial<ReportCover>
-  uncertainTerms: UncertainTerm[]
+  terms: ReportTerm[]
 }

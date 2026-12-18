@@ -30,8 +30,9 @@ Feiten:
 - Deelnemers: iedereen die aan het gesprek deelnam. Medewerkers van Easy Office Online krijgen als bedrijf "Easy Office Online".
 - De statistiek "Deelnemers" is het aantal personen in je deelnemerslijst.
 
-Woordcontrole:
-De transcriptie komt van spraakherkenning, die namen en vaktermen vaak verkeerd verstaat. Zet in uncertainTerms de woorden in je verslag waar je aan twijfelt: namen van personen, bedrijven, producten of plaatsen, en termen die vreemd klinken of in verschillende spellingen voorkomen. Schrijf "term" precies zoals het in jouw verslag staat en "suggestion" als je beste gok voor de juiste schrijfwijze (hetzelfde woord als je het niet weet). Hooguit 10, alleen echte twijfelgevallen.`
+Namen en termen:
+Zet in terms alle eigennamen en vaktermen die in je verslag staan: personen, bedrijven, producten en diensten, plaatsen en vaktermen. Schrijf "term" precies zoals het in jouw verslag staat, elke term één keer. De collega past hier de schrijfwijze aan en dat wordt dan overal doorgevoerd.
+De transcriptie komt van spraakherkenning, die namen en vaktermen vaak verkeerd verstaat. Twijfel je of een term goed verstaan is (hij klinkt vreemd, komt in verschillende spellingen voor of lijkt op een bekende naam), zet dan "uncertain" op true, geef in "suggestion" je beste gok voor de juiste schrijfwijze en in "reason" waarom je twijfelt. Anders zijn "suggestion" en "reason" leeg.`
 
 const stringList = (description: string) => ({
   type: 'array',
@@ -141,16 +142,19 @@ function buildTool(template: TemplateDef): Anthropic.Tool {
             required: ['action', 'owner', 'deadline'],
           },
         },
-        uncertainTerms: {
+        terms: {
           type: 'array',
+          description: 'Alle namen en vaktermen in het verslag, elk één keer.',
           items: {
             type: 'object',
             properties: {
               term: { type: 'string' },
-              suggestion: { type: 'string' },
-              reason: { type: 'string', description: 'Waarom je twijfelt, in een paar woorden.' },
+              kind: { type: 'string', enum: ['persoon', 'bedrijf', 'product', 'plaats', 'vakterm'] },
+              uncertain: { type: 'boolean' },
+              suggestion: { type: 'string', description: 'Beste gok voor de juiste schrijfwijze, alleen bij twijfel.' },
+              reason: { type: 'string', description: 'Waarom je twijfelt, in een paar woorden; leeg zonder twijfel.' },
             },
-            required: ['term', 'suggestion', 'reason'],
+            required: ['term', 'kind', 'uncertain', 'suggestion', 'reason'],
           },
         },
       },
@@ -164,7 +168,7 @@ function buildTool(template: TemplateDef): Anthropic.Tool {
         'offer',
         'nextSteps',
         'actionItems',
-        'uncertainTerms',
+        'terms',
       ],
     },
   }
@@ -301,7 +305,7 @@ export async function processTranscription(
       actionItems: input.actionItems,
       contact: defaultContact(options.owner),
       cover: {},
-      uncertainTerms: input.uncertainTerms,
+      terms: input.terms,
     },
     { template: template.id, owner: options.owner }
   )
