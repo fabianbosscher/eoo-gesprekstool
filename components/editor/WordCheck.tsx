@@ -68,7 +68,7 @@ export function WordCheck({
       {terms.length > 0 && (
         <div className="space-y-2">
           {terms.map((t) => {
-            const value = values[t.term] ?? t.suggestion ?? t.term
+            const value = values[t.term] ?? (t.suggestion || t.term)
             return (
               <div key={t.term} className="grid grid-cols-12 gap-2 items-center">
                 <div className="col-span-12 sm:col-span-4">

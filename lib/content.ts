@@ -46,7 +46,8 @@ const objList = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v
 
 export function splitSentences(text: string): string[] {
   return text
-    .split(new RegExp('(?<=[.!?])\\s+'))
+    .replace(/([.!?])\s+/g, '$1\n')
+    .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)
 }
@@ -184,6 +185,32 @@ export function normalizeContent(
   }
 }
 
+// Wisselt van sjabloon: ingevulde onderdelen en kerncijfers blijven, lege van het oude sjabloon
+// verdwijnen en de onderdelen en kerncijfers van het nieuwe sjabloon komen erbij.
+export function switchTemplate(content: ReportContent, templateId: TemplateId): ReportContent {
+  const template = getTemplate(templateId)
+  const filled = content.sections.filter((s) => s.intro.trim() || s.points.some((p) => p.trim()))
+  const sections = [
+    ...template.sections.map(
+      (def) => filled.find((s) => s.id === def.id) ?? { id: def.id, title: def.title, intro: '', points: [] }
+    ),
+    ...filled.filter((s) => !template.sections.some((def) => def.id === s.id)),
+  ]
+  const stats = [
+    ...template.stats.map(
+      (def) =>
+        content.overview.stats.find((s) => s.label.trim().toLowerCase() === def.label.toLowerCase()) ?? {
+          label: def.label,
+          value: '',
+        }
+    ),
+    ...content.overview.stats.filter(
+      (s) => s.value.trim() && !template.stats.some((def) => def.label.toLowerCase() === s.label.trim().toLowerCase())
+    ),
+  ]
+  return { ...content, sections, overview: { ...content.overview, stats } }
+}
+
 // Haalt lege regels weg voordat er opgeslagen wordt.
 export function cleanContent(content: ReportContent): ReportContent {
   const keep = (s: string) => s.trim().length > 0
@@ -255,17 +282,18 @@ export function hasOffer(content: ReportContent): boolean {
   return o.items.length > 0 || !!o.total.trim() || !!o.intro.trim()
 }
 
+// Geen lookbehind: die werkt niet in oudere Safari-versies.
 function termRegExp(term: string): RegExp | null {
   const needle = term.trim()
   if (!needle) return null
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu')
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}(?=[^\\p{L}\\p{N}]|$)`, 'giu')
 }
 
 // Vervangt een heel woord (of woordgroep), ongeacht hoofdletters.
 export function replaceTerm(text: string, from: string, to: string): string {
   const re = termRegExp(from)
-  return re ? text.replace(re, to) : text
+  return re ? text.replace(re, (_m, before: string) => before + to) : text
 }
 
 function countTerm(text: string, term: string): number {
@@ -273,12 +301,15 @@ function countTerm(text: string, term: string): number {
   return re ? (text.match(re) ?? []).length : 0
 }
 
+// Velden die nooit door een woordvervanging mogen veranderen.
+const SKIP_KEYS = new Set(['id', 'email', 'phone', 'website'])
+
 function mapStrings<T>(value: T, fn: (s: string) => string): T {
   if (typeof value === 'string') return fn(value) as T
   if (Array.isArray(value)) return value.map((v) => mapStrings(v, fn)) as T
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
-    for (const [key, v] of Object.entries(value)) out[key] = key === 'id' ? v : mapStrings(v, fn)
+    for (const [key, v] of Object.entries(value)) out[key] = SKIP_KEYS.has(key) ? v : mapStrings(v, fn)
     return out as T
   }
   return value
@@ -295,18 +326,23 @@ export function replaceInDraft(
   to: string
 ): { draft: ReportDraft; count: number } {
   const { uncertainTerms, ...rest } = draft.content
-  const haystack = [draft.title, draft.clientName, draft.creatorLabel, JSON.stringify(rest)].join('\n')
-  const count = countTerm(haystack, from)
-  if (count === 0) return { draft, count }
-  const replace = (s: string) => replaceTerm(s, from, to)
+  let count = 0
+  const replace = (s: string) => {
+    count += countTerm(s, from)
+    return replaceTerm(s, from, to)
+  }
   const replaced = mapStrings(rest, replace)
+  const title = replace(draft.title)
+  const clientName = replace(draft.clientName)
+  const creatorLabel = replace(draft.creatorLabel)
+  if (count === 0) return { draft, count }
   return {
     count,
     draft: {
       ...draft,
-      title: replace(draft.title),
-      clientName: replace(draft.clientName),
-      creatorLabel: replace(draft.creatorLabel),
+      title,
+      clientName,
+      creatorLabel,
       content: { ...replaced, uncertainTerms },
     },
   }

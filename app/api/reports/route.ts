@@ -70,6 +70,8 @@ export async function POST(req: NextRequest) {
   }
 
   const templateDef = getTemplate(template)
+  const parsedDate = new Date(meetingDate)
+  const safeDate = isNaN(parsedDate.getTime()) ? new Date() : parsedDate
   const normalized = cleanContent(normalizeContent(content, { template: templateDef.id, owner: user }))
   const slug = nanoid(10)
   const passwordHash = await bcrypt.hash(password, 10)
@@ -83,7 +85,7 @@ export async function POST(req: NextRequest) {
       title,
       clientName,
       clientEmail,
-      meetingDate: new Date(meetingDate),
+      meetingDate: safeDate,
       passwordHash,
       content: JSON.stringify(normalized),
       expiresAt,

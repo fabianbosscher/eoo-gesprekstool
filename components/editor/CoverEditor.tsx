@@ -1,6 +1,6 @@
 'use client'
 
-import { resolveCover, type ReportDraft } from '@/lib/content'
+import { resolveCover, switchTemplate, type ReportDraft } from '@/lib/content'
 import { TEMPLATE_LIST, getTemplate } from '@/lib/templates'
 import type { ReportCover } from '@/lib/types'
 import { EditorCard, Field, inputCls } from './fields'
@@ -48,7 +48,7 @@ export function CoverEditor({
             <button
               key={t.id}
               type="button"
-              onClick={() => onChange({ ...draft, template: t.id })}
+              onClick={() => onChange({ ...draft, template: t.id, content: switchTemplate(draft.content, t.id) })}
               className={`px-3 py-2 rounded-xl text-sm font-semibold border transition-colors ${
                 draft.template === t.id
                   ? 'bg-eoo-blue text-white border-eoo-blue'

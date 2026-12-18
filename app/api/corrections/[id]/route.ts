@@ -8,6 +8,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (!session) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
   const { id } = await params
-  await prisma.wordCorrection.delete({ where: { id } })
+  await prisma.wordCorrection.deleteMany({ where: { id } })
   return NextResponse.json({ success: true })
 }

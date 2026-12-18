@@ -280,7 +280,7 @@ export async function processTranscription(
 
   // Vaste volgorde en titels uit het sjabloon; ontbrekende onderdelen blijven leeg zodat de agent ze kan vullen.
   const sections = template.sections.map((def) => {
-    const found = rawSections.find((s) => s?.id === def.id) ?? {}
+    const found: Record<string, unknown> = rawSections.find((s) => s?.id === def.id) ?? {}
     return { id: def.id, title: def.title, intro: found.intro ?? '', points: found.points ?? [] }
   })
   const stats = template.stats.map((def) => {
