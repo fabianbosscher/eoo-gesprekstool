@@ -1,24 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import type { ReportContent } from '@/lib/types'
+import type { ReportView } from '@/lib/report-view'
 import { ReportViewer } from '@/components/report/ReportViewer'
 import { Logo } from '@/components/Logo'
-
-interface ReportData {
-  title: string
-  clientName: string
-  meetingDate: string
-  content: ReportContent
-  creatorName: string | null
-  bookingUrl: string | null
-}
 
 export function ReportViewClient({ slug }: { slug: string }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const [report, setReport] = useState<ReportData | null>(null)
+  const [report, setReport] = useState<ReportView | null>(null)
 
   async function handleUnlock(e: React.FormEvent) {
     e.preventDefault()

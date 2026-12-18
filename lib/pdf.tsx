@@ -1,786 +1,625 @@
+import { Document, Font, Image, Link, Page, StyleSheet, Text, View, renderToBuffer } from '@react-pdf/renderer'
+import type { ReactNode } from 'react'
+import type { ReportSection } from './types'
+import { getTemplate } from './templates'
 import {
-  Document,
-  Page,
-  Text,
-  View,
-  StyleSheet,
-  Image,
-  renderToBuffer,
-} from '@react-pdf/renderer'
-import type { ReportContent } from './types'
-import { formatDateNL } from './dates'
-import { LOGO_WHITE_DATA_URL, LOGO_COLOR_DATA_URL } from './logos'
+  EOO_SUPPORT_EMAIL,
+  EOO_SUPPORT_PHONE,
+  hasOffer,
+  mapContentStrings,
+  resolveCover,
+  splitSections,
+} from './content'
+import type { ReportView } from './report-view'
+import { LOGO_COLOR_DATA_URL, LOGO_WHITE_DATA_URL } from './logos'
+import { MONTSERRAT_BOLD, MONTSERRAT_BOLD_ITALIC, MONTSERRAT_REGULAR } from './fonts'
 
-// Logo's zijn inline base64 ingebakken in de code — serverless-friendly,
-// geen gedoe meer met fs/filesystem/tracingIncludes.
-const LOGO_WHITE: string | null = LOGO_WHITE_DATA_URL
-const LOGO_COLOR: string | null = LOGO_COLOR_DATA_URL
+Font.register({
+  family: 'Montserrat',
+  fonts: [
+    { src: MONTSERRAT_REGULAR, fontWeight: 400 },
+    { src: MONTSERRAT_BOLD, fontWeight: 700 },
+    { src: MONTSERRAT_BOLD_ITALIC, fontWeight: 700, fontStyle: 'italic' },
+  ],
+})
+// Nederlandse woorden niet op Engelse wijze afbreken.
+Font.registerHyphenationCallback((word) => [word])
 
-// EOO brand palette
-const COLORS = {
+// EOO-huisstijl
+const C = {
   marine: '#03173D',
   blue: '#208AD0',
   green: '#53D4A7',
-  violet: '#8B5CF6',
-  yellow: '#FBBF24',
-  orange: '#FB923C',
-  cyan: '#22D3EE',
-  gray50: '#F9FAFB',
-  gray100: '#F3F4F6',
-  gray200: '#E5E7EB',
-  gray400: '#9CA3AF',
-  gray500: '#6B7280',
-  gray600: '#4B5563',
-  gray700: '#374151',
+  cyan: '#4FB7D2',
+  yellow: '#FDC652',
+  orange: '#E07F51',
+  violet: '#CBA2D6',
+  pink: '#F39CA4',
+  offWhite: '#FDFDFD',
   white: '#FFFFFF',
-  redSoft: '#FEE2E2',
+  card: '#F5F9FD',
+  line: '#DDEAF5',
+  row: '#E8F2FA',
+  muted: '#8AAFC7',
+  meta: '#56708C',
 }
+const ACCENTS = [C.blue, C.green, C.yellow, C.orange, C.violet, C.cyan, C.pink]
+const LOGO_RATIO = 2.548
+// Op deze kleuren is marine tekst beter leesbaar dan wit.
+const LIGHT_ACCENTS = new Set([C.yellow, C.green, C.violet, C.pink, C.cyan])
 
-const ACCENTS = [COLORS.blue, COLORS.green, COLORS.violet, COLORS.yellow, COLORS.orange, COLORS.cyan]
+const s = StyleSheet.create({
+  // Voorblad
+  coverPage: { backgroundColor: C.marine, fontFamily: 'Montserrat', color: C.white },
+  coverInner: { flex: 1, paddingTop: 54, paddingBottom: 46, paddingHorizontal: 56, justifyContent: 'space-between' },
+  coverStrip: { flexDirection: 'row', marginBottom: 18 },
+  coverStripBar: { width: 28, height: 4, borderRadius: 2, marginRight: 5 },
+  coverEyebrow: { fontSize: 10, fontWeight: 700, color: C.green, textTransform: 'uppercase', letterSpacing: 2 },
+  coverTitle: { fontSize: 32, fontWeight: 700, color: C.white, lineHeight: 1.18, marginTop: 12 },
+  coverSubtitle: { fontSize: 13, color: C.cyan, marginTop: 16, lineHeight: 1.4 },
+  coverMeta: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.blue, paddingTop: 18 },
+  coverMetaCol: { flex: 1, paddingRight: 12 },
+  coverMetaLabel: { fontSize: 7.5, fontWeight: 700, color: C.green, textTransform: 'uppercase', letterSpacing: 1.2 },
+  coverMetaValue: { fontSize: 11, fontWeight: 700, color: C.white, marginTop: 4, lineHeight: 1.3 },
+  coverFooter: { fontSize: 7.5, color: C.muted, marginTop: 22 },
 
-const styles = StyleSheet.create({
+  // Inhoudspagina's
   page: {
-    backgroundColor: COLORS.white,
-    fontFamily: 'Helvetica',
-    fontSize: 10,
-    color: COLORS.gray700,
-    paddingTop: 50,
-    paddingBottom: 60,
+    backgroundColor: C.offWhite,
+    fontFamily: 'Montserrat',
+    fontSize: 9.5,
+    color: C.marine,
+    paddingTop: 74,
+    paddingBottom: 62,
     paddingHorizontal: 50,
     lineHeight: 1.5,
   },
-  // Cover page
-  coverPage: {
-    backgroundColor: COLORS.marine,
-    color: COLORS.white,
-    padding: 0,
-    fontFamily: 'Helvetica',
-  },
-  coverInner: {
-    flex: 1,
-    padding: 60,
+  header: {
+    position: 'absolute',
+    top: 28,
+    left: 50,
+    right: 50,
+    flexDirection: 'row',
     justifyContent: 'space-between',
-  },
-  coverTopBar: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    paddingBottom: 9,
+    borderBottomWidth: 1,
+    borderBottomColor: C.line,
   },
-  coverBrand: {
-    fontSize: 20,
-    fontFamily: 'Helvetica-Bold',
-    color: COLORS.white,
-  },
-  coverBrandAccent: {
-    color: COLORS.blue,
-  },
-  coverTag: {
-    fontSize: 10,
-    color: COLORS.green,
-    marginTop: 4,
-    textTransform: 'uppercase',
-    letterSpacing: 1.5,
-  },
-  coverTitleBlock: {
-    marginTop: 40,
-  },
-  coverLabel: {
-    fontSize: 11,
-    color: COLORS.green,
-    textTransform: 'uppercase',
-    letterSpacing: 2,
-    marginBottom: 12,
-  },
-  coverTitle: {
-    fontSize: 34,
-    fontFamily: 'Helvetica-Bold',
-    color: COLORS.white,
-    lineHeight: 1.15,
-  },
-  coverSubtitle: {
-    fontSize: 14,
-    color: COLORS.blue,
-    marginTop: 18,
-    fontFamily: 'Helvetica-Bold',
-  },
-  coverMetaBox: {
-    borderTop: `1pt solid ${COLORS.blue}`,
-    paddingTop: 22,
+  headerText: { fontSize: 7.5, color: C.meta },
+  footer: {
+    position: 'absolute',
+    bottom: 26,
+    left: 50,
+    right: 50,
     flexDirection: 'row',
-    gap: 40,
+    justifyContent: 'space-between',
+    fontSize: 7,
+    color: C.muted,
   },
-  coverMetaCol: {
-    flex: 1,
+
+  section: { marginBottom: 22 },
+  headingNr: { fontSize: 8, fontWeight: 700, color: C.blue, letterSpacing: 1.5 },
+  h1: { fontSize: 17, fontWeight: 700, color: C.marine, marginTop: 2, marginBottom: 10, lineHeight: 1.25 },
+  h3: { fontSize: 10, fontWeight: 700, color: C.marine, marginBottom: 6 },
+  lead: { fontSize: 10.5, lineHeight: 1.6, color: C.marine },
+  paragraph: { fontSize: 9.5, lineHeight: 1.55, color: C.marine, marginBottom: 6 },
+  meta: { fontSize: 8, color: C.meta, lineHeight: 1.4 },
+
+  bulletRow: { flexDirection: 'row', marginBottom: 4 },
+  bulletDot: { width: 4.5, height: 4.5, borderRadius: 2.25, marginTop: 5, marginRight: 8 },
+  bulletText: { flex: 1, fontSize: 9.5, lineHeight: 1.5, color: C.marine },
+
+  box: { backgroundColor: C.card, borderRadius: 6, padding: 14, marginTop: 12 },
+  accentBox: {
+    backgroundColor: C.card,
+    borderRadius: 6,
+    borderLeftWidth: 3,
+    borderLeftColor: C.blue,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
   },
-  coverMetaLabel: {
-    fontSize: 8,
-    color: COLORS.green,
+
+  stats: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 12, gap: 8 },
+  stat: {
+    flexGrow: 1,
+    flexBasis: '22%',
+    backgroundColor: C.card,
+    borderRadius: 5,
+    borderTopWidth: 3,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+  },
+  statValue: { fontSize: 14, fontWeight: 700, color: C.marine, textAlign: 'center' },
+  statLabel: {
+    fontSize: 7,
+    fontWeight: 700,
+    color: C.meta,
     textTransform: 'uppercase',
-    letterSpacing: 1.2,
-    marginBottom: 4,
-  },
-  coverMetaValue: {
-    fontSize: 12,
-    color: COLORS.white,
-    fontFamily: 'Helvetica-Bold',
-  },
-  coverFooter: {
-    fontSize: 8,
-    color: COLORS.gray400,
+    letterSpacing: 0.8,
+    marginTop: 3,
     textAlign: 'center',
   },
 
-  // Content pages
-  header: {
-    position: 'absolute',
-    top: 20,
-    left: 50,
-    right: 50,
+  people: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  person: {
+    width: '48.8%',
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    borderBottom: `1pt solid ${COLORS.gray200}`,
-    paddingBottom: 8,
-  },
-  headerBrand: {
-    fontSize: 10,
-    color: COLORS.marine,
-    fontFamily: 'Helvetica-Bold',
-  },
-  headerBrandAccent: {
-    color: COLORS.blue,
-  },
-  headerMeta: {
-    fontSize: 9,
-    color: COLORS.gray400,
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 24,
-    left: 50,
-    right: 50,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    fontSize: 8,
-    color: COLORS.gray400,
-    borderTop: `0.5pt solid ${COLORS.gray200}`,
-    paddingTop: 8,
-  },
-  sectionEyebrow: {
-    fontSize: 8,
-    color: COLORS.blue,
-    textTransform: 'uppercase',
-    letterSpacing: 1.5,
-    fontFamily: 'Helvetica-Bold',
-    marginBottom: 4,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    color: COLORS.marine,
-    fontFamily: 'Helvetica-Bold',
-    marginBottom: 14,
-  },
-  sectionBlock: {
-    marginBottom: 22,
-  },
-  paragraph: {
-    fontSize: 10,
-    color: COLORS.gray700,
-    lineHeight: 1.55,
-  },
-  bulletRow: {
-    flexDirection: 'row',
-    marginBottom: 6,
-  },
-  bulletMark: {
-    color: COLORS.green,
-    fontFamily: 'Helvetica-Bold',
-    marginRight: 8,
-    width: 10,
-  },
-  bulletText: {
-    flex: 1,
-    fontSize: 10,
-    color: COLORS.gray700,
-    lineHeight: 1.5,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 10,
-  },
-  statCard: {
-    flex: 1,
-    backgroundColor: COLORS.gray50,
+    backgroundColor: C.card,
     borderRadius: 6,
-    padding: 12,
-    textAlign: 'center',
-  },
-  statValue: {
-    fontSize: 16,
-    color: COLORS.marine,
-    fontFamily: 'Helvetica-Bold',
-    textAlign: 'center',
-  },
-  statLabel: {
-    fontSize: 8,
-    color: COLORS.gray400,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    textAlign: 'center',
-    marginTop: 3,
-  },
-  card: {
-    borderLeft: `3pt solid ${COLORS.blue}`,
-    backgroundColor: COLORS.gray50,
-    padding: 12,
-    marginBottom: 8,
-    borderRadius: 4,
-  },
-  cardTitle: {
-    fontSize: 11,
-    color: COLORS.marine,
-    fontFamily: 'Helvetica-Bold',
-    marginBottom: 4,
-  },
-  cardBody: {
-    fontSize: 10,
-    color: COLORS.gray600,
-    lineHeight: 1.5,
-  },
-  participantRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    backgroundColor: COLORS.gray50,
-    borderRadius: 4,
-    marginBottom: 6,
-    gap: 10,
+    padding: 9,
   },
   avatar: {
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: COLORS.blue,
-    color: COLORS.white,
-    textAlign: 'center',
-    fontSize: 10,
-    fontFamily: 'Helvetica-Bold',
-    paddingTop: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 9,
   },
-  participantName: {
-    fontSize: 10,
-    fontFamily: 'Helvetica-Bold',
-    color: COLORS.marine,
-  },
-  participantMeta: {
-    fontSize: 9,
-    color: COLORS.gray500,
-    marginTop: 1,
-  },
-  offerTable: {
-    borderRadius: 6,
-    overflow: 'hidden',
-    marginTop: 6,
-  },
-  offerHeaderRow: {
+  avatarText: { fontSize: 8.5, fontWeight: 700, lineHeight: 1 },
+  personName: { fontSize: 9.5, fontWeight: 700, color: C.marine, lineHeight: 1.3 },
+
+  topic: {
     flexDirection: 'row',
-    backgroundColor: COLORS.marine,
-    color: COLORS.white,
-    padding: 8,
+    backgroundColor: C.card,
+    borderRadius: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 7,
   },
-  offerHeaderCell: {
-    fontSize: 9,
-    color: COLORS.white,
-    fontFamily: 'Helvetica-Bold',
+  topicBar: { width: 3, borderRadius: 1.5, marginRight: 11 },
+  topicTitle: { fontSize: 10, fontWeight: 700, color: C.marine, marginBottom: 4 },
+
+  table: { borderRadius: 6, marginTop: 4 },
+  thead: {
+    flexDirection: 'row',
+    backgroundColor: C.marine,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderTopLeftRadius: 6,
+    borderTopRightRadius: 6,
+  },
+  th: { fontSize: 7.5, fontWeight: 700, color: C.white, textTransform: 'uppercase', letterSpacing: 0.8 },
+  tr: { flexDirection: 'row', paddingVertical: 7, paddingHorizontal: 10 },
+  td: { fontSize: 9, color: C.marine, lineHeight: 1.4, paddingRight: 8 },
+  tdStrong: { fontWeight: 700 },
+  ttotal: {
+    flexDirection: 'row',
+    backgroundColor: C.blue,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderBottomLeftRadius: 6,
+    borderBottomRightRadius: 6,
+  },
+  ttotalText: { fontSize: 10, fontWeight: 700, color: C.white },
+
+  stepRow: { flexDirection: 'row' },
+  stepRail: { width: 22, alignItems: 'center', marginRight: 10 },
+  stepCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: C.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepNr: { fontSize: 8.5, fontWeight: 700, color: C.white, lineHeight: 1 },
+  stepLine: { width: 1.5, flexGrow: 1, backgroundColor: C.line, marginVertical: 3 },
+  stepBody: { flex: 1, paddingTop: 2, paddingBottom: 12 },
+  stepText: { fontSize: 9.5, fontWeight: 700, color: C.marine, lineHeight: 1.4 },
+
+  booking: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EAF9F3',
+    borderRadius: 6,
+    borderLeftWidth: 3,
+    borderLeftColor: C.green,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginTop: 14,
+  },
+  bookingButton: {
+    backgroundColor: C.blue,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 5,
+  },
+  bookingButtonText: { fontSize: 8.5, fontWeight: 700, color: C.white },
+
+  contactCard: { flexDirection: 'row', borderRadius: 8, marginTop: 2 },
+  contactLeft: {
+    width: '42%',
+    backgroundColor: C.marine,
+    padding: 18,
+    borderTopLeftRadius: 8,
+    borderBottomLeftRadius: 8,
+    justifyContent: 'center',
+  },
+  contactRight: {
+    flex: 1,
+    backgroundColor: C.card,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    borderTopRightRadius: 8,
+    borderBottomRightRadius: 8,
+    justifyContent: 'center',
+  },
+  contactName: { fontSize: 13, fontWeight: 700, color: C.white, lineHeight: 1.3, marginTop: 10 },
+  contactRole: { fontSize: 9, color: C.cyan, marginTop: 2 },
+  contactCompany: { fontSize: 8, color: C.muted, marginTop: 2 },
+  contactRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4 },
+  contactLabel: {
+    width: 62,
+    fontSize: 7,
+    fontWeight: 700,
+    color: C.meta,
     textTransform: 'uppercase',
     letterSpacing: 0.8,
   },
-  offerRow: {
-    flexDirection: 'row',
-    padding: 8,
-    borderBottom: `0.5pt solid ${COLORS.gray200}`,
-  },
-  offerRowAlt: {
-    backgroundColor: COLORS.gray50,
-  },
-  offerCell: {
-    fontSize: 10,
-    color: COLORS.gray700,
-  },
-  offerTotalRow: {
-    flexDirection: 'row',
-    padding: 10,
-    backgroundColor: COLORS.blue,
-    color: COLORS.white,
-  },
-  offerTotalCell: {
-    fontSize: 11,
-    color: COLORS.white,
-    fontFamily: 'Helvetica-Bold',
-  },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-    padding: 10,
-    borderRadius: 6,
-    backgroundColor: COLORS.gray50,
-    gap: 10,
-  },
-  stepNumber: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: COLORS.blue,
-    color: COLORS.white,
-    fontSize: 10,
-    fontFamily: 'Helvetica-Bold',
-    textAlign: 'center',
-    paddingTop: 5,
-  },
-  actionCheckbox: {
-    width: 12,
-    height: 12,
-    borderRadius: 2,
-    backgroundColor: COLORS.yellow,
-    color: COLORS.marine,
-    fontSize: 8,
-    fontFamily: 'Helvetica-Bold',
-    textAlign: 'center',
-    paddingTop: 2,
-    marginRight: 8,
-    marginTop: 2,
-  },
-  chip: {
-    fontSize: 8,
-    color: COLORS.blue,
-    backgroundColor: '#E6F1FA',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-    marginRight: 6,
-  },
-  contactBox: {
-    backgroundColor: COLORS.marine,
-    color: COLORS.white,
-    padding: 20,
-    borderRadius: 8,
-    marginTop: 4,
-  },
-  contactName: {
-    fontSize: 14,
-    color: COLORS.white,
-    fontFamily: 'Helvetica-Bold',
-  },
-  contactRole: {
-    fontSize: 10,
-    color: COLORS.blue,
-    marginTop: 2,
-  },
-  contactDetail: {
-    fontSize: 9,
-    color: COLORS.gray200,
-    marginTop: 5,
-  },
-  bookingBox: {
-    marginTop: 14,
-    padding: 14,
-    borderRadius: 6,
-    backgroundColor: '#E9F7F1',
-    borderLeft: `3pt solid ${COLORS.green}`,
-  },
-  bookingTitle: {
-    fontSize: 11,
-    color: COLORS.marine,
-    fontFamily: 'Helvetica-Bold',
-    marginBottom: 3,
-  },
-  bookingBody: {
-    fontSize: 9,
-    color: COLORS.gray600,
-    marginBottom: 4,
-  },
-  bookingLink: {
-    fontSize: 9,
-    color: COLORS.blue,
-  },
+  contactValue: { flex: 1, fontSize: 9.5, color: C.marine },
+  closing: { marginTop: 30, alignItems: 'center' },
+  closingLine: { fontSize: 10, color: C.meta, textAlign: 'center' },
+  tagline: { fontSize: 17, fontWeight: 700, color: C.marine, textAlign: 'center', marginTop: 4 },
 })
+
+// Montserrat heeft geen emoji of vinkjes; die zouden als lege vakjes verschijnen.
+const UNSUPPORTED = new RegExp(
+  '[\\p{Extended_Pictographic}\\u{FE0F}\\u{200D}\\u{2610}\\u{2611}\\u{2713}\\u{2714}\\u{2717}\\u{2718}]',
+  'gu'
+)
+const clean = (text: string) => text.replace(UNSUPPORTED, '').replace(/ {2,}/g, ' ').trim()
 
 function initials(name: string): string {
   return name
     .split(/\s+/)
     .filter(Boolean)
-    .map((n) => n[0]?.toUpperCase() ?? '')
+    .map((part) => part[0]?.toUpperCase() ?? '')
     .slice(0, 2)
     .join('')
 }
 
-function PageHeader({ title }: { title: string }) {
+function Heading({ nr, title }: { nr: number; title: string }) {
   return (
-    <View fixed style={styles.header}>
-      {LOGO_COLOR ? (
-        <Image src={LOGO_COLOR} style={{ height: 16, width: 'auto' }} />
-      ) : (
-        <Text style={styles.headerBrand}>
-          Easy <Text style={styles.headerBrandAccent}>Office</Text> Online
-        </Text>
-      )}
-      <Text style={styles.headerMeta}>{title}</Text>
+    <View minPresenceAhead={60}>
+      <Text style={s.headingNr}>{String(nr).padStart(2, '0')}</Text>
+      <Text style={s.h1}>{title}</Text>
     </View>
   )
 }
 
-function PageFooter({ clientName }: { clientName: string }) {
+function Bullets({ items, color = C.green }: { items: string[]; color?: string }) {
   return (
-    <View fixed style={styles.footer}>
-      <Text>Gespreksverslag · {clientName}</Text>
-      <Text
-        render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`}
-      />
-    </View>
-  )
-}
-
-interface PDFProps {
-  title: string
-  clientName: string
-  meetingDate: Date | string
-  content: ReportContent
-  creatorName: string | null
-  bookingUrl: string | null
-}
-
-export function ReportPDF({
-  title,
-  clientName,
-  meetingDate,
-  content,
-  creatorName,
-  bookingUrl,
-}: PDFProps) {
-  const dateLong = formatDateNL(meetingDate)
-
-  return (
-    <Document
-      title={title}
-      author={creatorName ?? 'Easy Office Online'}
-      subject={`Gespreksverslag – ${clientName}`}
-      creator="Easy Office Online Gesprekstool"
-    >
-      {/* Cover */}
-      <Page size="A4" style={styles.coverPage}>
-        <View style={styles.coverInner}>
-          <View>
-            <View style={styles.coverTopBar}>
-              {LOGO_WHITE ? (
-                <Image src={LOGO_WHITE} style={{ height: 40, width: 'auto' }} />
-              ) : (
-                <View>
-                  <Text style={styles.coverBrand}>
-                    Easy <Text style={styles.coverBrandAccent}>Office</Text> Online
-                  </Text>
-                </View>
-              )}
-              <Text style={styles.coverTag}>Gesprekstool</Text>
-            </View>
-
-            <View style={styles.coverTitleBlock}>
-              <Text style={styles.coverLabel}>Gespreksverslag</Text>
-              <Text style={styles.coverTitle}>{title}</Text>
-              <Text style={styles.coverSubtitle}>{dateLong}</Text>
-            </View>
-          </View>
-
-          <View style={styles.coverMetaBox}>
-            <View style={styles.coverMetaCol}>
-              <Text style={styles.coverMetaLabel}>Voor</Text>
-              <Text style={styles.coverMetaValue}>{clientName}</Text>
-            </View>
-            <View style={styles.coverMetaCol}>
-              <Text style={styles.coverMetaLabel}>Opgesteld door</Text>
-              <Text style={styles.coverMetaValue}>{creatorName ?? 'Easy Office Online'}</Text>
-            </View>
-            <View style={styles.coverMetaCol}>
-              <Text style={styles.coverMetaLabel}>Datum</Text>
-              <Text style={styles.coverMetaValue}>{dateLong}</Text>
-            </View>
-          </View>
-
-          <Text style={styles.coverFooter}>
-            Vertrouwelijk · Uitsluitend bestemd voor de geadresseerde · easyofficeonline.nl
-          </Text>
+    <View>
+      {items.map((item, i) => (
+        <View key={i} style={s.bulletRow} wrap={false}>
+          <View style={[s.bulletDot, { backgroundColor: color }]} />
+          <Text style={s.bulletText}>{item}</Text>
         </View>
-      </Page>
+      ))}
+    </View>
+  )
+}
 
-      {/* Content page */}
-      <Page size="A4" style={styles.page}>
-        <PageHeader title={`${clientName} · ${dateLong}`} />
+function Avatar({ name, color, size = 26 }: { name: string; color: string; size?: number }) {
+  return (
+    <View style={[s.avatar, { backgroundColor: color, width: size, height: size, borderRadius: size / 2 }]}>
+      <Text style={[s.avatarText, { color: LIGHT_ACCENTS.has(color) ? C.marine : C.white, fontSize: size * 0.34 }]}>
+        {initials(name) || '?'}
+      </Text>
+    </View>
+  )
+}
 
-        {/* Overview */}
-        <View style={styles.sectionBlock}>
-          <Text style={styles.sectionEyebrow}>01 Overzicht</Text>
-          <Text style={styles.sectionTitle}>Samenvatting van het gesprek</Text>
-          <Text style={styles.paragraph}>{content.overview.summary}</Text>
+const HIGHLIGHTED_SECTIONS = new Set(['propositie', 'advies', 'afspraken'])
 
-          {content.overview.keyTakeaways.length > 0 && (
-            <View style={{ marginTop: 12 }}>
-              <Text style={{ ...styles.paragraph, fontFamily: 'Helvetica-Bold', marginBottom: 6, color: COLORS.marine }}>
-                Belangrijkste inzichten
-              </Text>
-              {content.overview.keyTakeaways.map((t, i) => (
-                <View key={i} style={styles.bulletRow}>
-                  <Text style={styles.bulletMark}>✓</Text>
-                  <Text style={styles.bulletText}>{t}</Text>
+function TemplateSection({ section, nr }: { section: ReportSection; nr: number }) {
+  const body = (
+    <>
+      {section.intro ? <Text style={s.paragraph}>{section.intro}</Text> : null}
+      {section.points.length > 0 && <Bullets items={section.points} />}
+    </>
+  )
+  return (
+    <View style={s.section}>
+      <Heading nr={nr} title={section.title} />
+      {HIGHLIGHTED_SECTIONS.has(section.id) ? <View style={s.accentBox}>{body}</View> : body}
+    </View>
+  )
+}
+
+export function ReportPDF({ view }: { view: ReportView }) {
+  const template = getTemplate(view.template)
+  const content = mapContentStrings(view.content, clean)
+  const cover = resolveCover({
+    template: view.template,
+    title: clean(view.title),
+    clientName: clean(view.clientName),
+    meetingDate: view.meetingDate,
+    creatorName: clean(view.creatorName),
+    cover: content.cover,
+  })
+  const { before, after } = splitSections(content, template)
+  const { overview, participants, highlights, offer, nextSteps, actionItems, contact } = content
+  const showNextSteps = nextSteps.length > 0 || actionItems.length > 0 || !!view.bookingUrl
+
+  let nr = 0
+  const blocks: ReactNode[] = []
+
+  blocks.push(
+    <View key="samenvatting" style={s.section}>
+      <Heading nr={++nr} title="Samenvatting" />
+      {overview.summary ? <Text style={s.lead}>{overview.summary}</Text> : null}
+      {overview.keyTakeaways.length > 0 && (
+        <View style={s.box} wrap={false}>
+          <Text style={s.h3}>In het kort</Text>
+          <Bullets items={overview.keyTakeaways} />
+        </View>
+      )}
+      {overview.stats.length > 0 && (
+        <View style={s.stats} wrap={false}>
+          {overview.stats.map((stat, i) => (
+            <View key={i} style={[s.stat, { borderTopColor: [C.blue, C.green, C.yellow, C.orange][i % 4] }]}>
+              <Text style={s.statValue}>{stat.value || '—'}</Text>
+              <Text style={s.statLabel}>{stat.label}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  )
+
+  if (participants.length > 0) {
+    blocks.push(
+      <View key="deelnemers" style={s.section}>
+        <Heading nr={++nr} title="Deelnemers" />
+        <View style={s.people}>
+          {participants.map((p, i) => (
+            <View key={i} style={s.person} wrap={false}>
+              <Avatar name={p.name} color={ACCENTS[i % ACCENTS.length]} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.personName}>{p.name || 'Onbekend'}</Text>
+                {p.role || p.company ? (
+                  <Text style={s.meta}>{[p.role, p.company].filter(Boolean).join(' · ')}</Text>
+                ) : null}
+              </View>
+            </View>
+          ))}
+        </View>
+      </View>
+    )
+  }
+
+  before.forEach((section) => blocks.push(<TemplateSection key={section.id} section={section} nr={++nr} />))
+
+  if (highlights.length > 0) {
+    blocks.push(
+      <View key="besproken" style={s.section}>
+        <Heading nr={++nr} title={template.highlightsTitle} />
+        {highlights.map((h, i) => {
+          const color = ACCENTS[i % ACCENTS.length]
+          return (
+            <View key={i} style={s.topic} wrap={false}>
+              <View style={[s.topicBar, { backgroundColor: color }]} />
+              <View style={{ flex: 1 }}>
+                {h.title ? <Text style={s.topicTitle}>{h.title}</Text> : null}
+                <Bullets items={h.points} color={color} />
+              </View>
+            </View>
+          )
+        })}
+      </View>
+    )
+  }
+
+  after.forEach((section) => blocks.push(<TemplateSection key={section.id} section={section} nr={++nr} />))
+
+  if (hasOffer(content)) {
+    blocks.push(
+      <View key="offerte" style={s.section}>
+        <Heading nr={++nr} title="Ons voorstel" />
+        {offer.intro ? <Text style={s.paragraph}>{offer.intro}</Text> : null}
+        {(offer.items.length > 0 || !!offer.total) && (
+          <View style={s.table}>
+            <View style={s.thead}>
+              <Text style={[s.th, { flex: 3 }]}>Omschrijving</Text>
+              <Text style={[s.th, { flex: 1, textAlign: 'right' }]}>Prijs</Text>
+            </View>
+            {offer.items.map((item, i) => (
+              <View key={i} style={[s.tr, { backgroundColor: i % 2 === 0 ? C.row : C.white }]} wrap={false}>
+                <Text style={[s.td, { flex: 3 }]}>{item.description}</Text>
+                <Text style={[s.td, s.tdStrong, { flex: 1, textAlign: 'right', paddingRight: 0 }]}>
+                  {item.price || '—'}
+                </Text>
+              </View>
+            ))}
+            {offer.total ? (
+              <View style={s.ttotal} wrap={false}>
+                <Text style={[s.ttotalText, { flex: 3 }]}>Totaal</Text>
+                <Text style={[s.ttotalText, { flex: 1, textAlign: 'right' }]}>{offer.total}</Text>
+              </View>
+            ) : null}
+          </View>
+        )}
+        {offer.validity ? <Text style={[s.meta, { marginTop: 6 }]}>Geldigheid: {offer.validity}</Text> : null}
+      </View>
+    )
+  }
+
+  if (showNextSteps) {
+    blocks.push(
+      <View key="stappen" style={s.section}>
+        <Heading nr={++nr} title="Zo gaan we verder" />
+        {nextSteps.map((step, i) => {
+          const detail = [step.owner && `Wie: ${step.owner}`, step.date && `Wanneer: ${step.date}`]
+            .filter(Boolean)
+            .join('     ')
+          return (
+            <View key={i} style={s.stepRow} wrap={false}>
+              <View style={s.stepRail}>
+                <View style={s.stepCircle}>
+                  <Text style={s.stepNr}>{i + 1}</Text>
+                </View>
+                {i < nextSteps.length - 1 && <View style={s.stepLine} />}
+              </View>
+              <View style={s.stepBody}>
+                <Text style={s.stepText}>{step.step}</Text>
+                {detail ? <Text style={s.meta}>{detail}</Text> : null}
+              </View>
+            </View>
+          )
+        })}
+
+        {actionItems.length > 0 && (
+          <View style={{ marginTop: nextSteps.length ? 8 : 0 }}>
+            <Text style={s.h3}>Actiepunten</Text>
+            <View style={s.table}>
+              <View style={s.thead}>
+                <Text style={[s.th, { flex: 3 }]}>Actie</Text>
+                <Text style={[s.th, { flex: 1.4 }]}>Wie</Text>
+                <Text style={[s.th, { flex: 1.2 }]}>Wanneer</Text>
+              </View>
+              {actionItems.map((a, i) => (
+                <View
+                  key={i}
+                  style={[
+                    s.tr,
+                    { backgroundColor: i % 2 === 0 ? C.row : C.white },
+                    i === actionItems.length - 1 ? { borderBottomLeftRadius: 6, borderBottomRightRadius: 6 } : {},
+                  ]}
+                  wrap={false}
+                >
+                  <Text style={[s.td, { flex: 3 }]}>{a.action}</Text>
+                  <Text style={[s.td, s.tdStrong, { flex: 1.4 }]}>{a.owner || '—'}</Text>
+                  <Text style={[s.td, { flex: 1.2 }]}>{a.deadline || '—'}</Text>
                 </View>
               ))}
             </View>
-          )}
+          </View>
+        )}
 
-          <View style={styles.statsRow}>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{content.overview.stats.duration || '—'}</Text>
-              <Text style={styles.statLabel}>Duur</Text>
+        {view.bookingUrl ? (
+          <View style={s.booking} wrap={false}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={s.h3}>Plan direct een vervolgafspraak</Text>
+              <Text style={s.meta}>Kies zelf een moment dat jou uitkomt in onze online agenda.</Text>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{content.overview.stats.participants || 0}</Text>
-              <Text style={styles.statLabel}>Deelnemers</Text>
+            <Link src={view.bookingUrl} style={{ textDecoration: 'none' }}>
+              <View style={s.bookingButton}>
+                <Text style={s.bookingButtonText}>Afspraak plannen</Text>
+              </View>
+            </Link>
+          </View>
+        ) : null}
+      </View>
+    )
+  }
+
+  const contactRows = [
+    ['E-mail', contact.email],
+    ['Telefoon', contact.phone],
+    ['Website', contact.website],
+  ].filter(([, value]) => value)
+
+  blocks.push(
+    <View key="contact" style={s.section} wrap={false}>
+      <Heading nr={++nr} title="Vragen? Neem gerust contact op" />
+      <View style={s.contactCard}>
+        <View style={s.contactLeft}>
+          <Avatar name={contact.name || 'Easy Office Online'} color={C.blue} size={34} />
+          <Text style={s.contactName}>{contact.name || 'Easy Office Online'}</Text>
+          {contact.role ? <Text style={s.contactRole}>{contact.role}</Text> : null}
+          <Text style={s.contactCompany}>Easy Office Online</Text>
+        </View>
+        <View style={s.contactRight}>
+          {contactRows.map(([label, value]) => (
+            <View key={label} style={s.contactRow}>
+              <Text style={s.contactLabel}>{label}</Text>
+              <Text style={s.contactValue}>{value}</Text>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{content.overview.stats.appointmentsPlanned || 0}</Text>
-              <Text style={styles.statLabel}>Afspraken</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{content.overview.stats.dealValue || '—'}</Text>
-              <Text style={styles.statLabel}>Deal</Text>
-            </View>
+          ))}
+          <View style={[s.contactRow, { marginTop: 6, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 8 }]}>
+            <Text style={s.contactLabel}>Support</Text>
+            <Text style={[s.contactValue, { fontSize: 8.5 }]}>
+              {EOO_SUPPORT_EMAIL} · {EOO_SUPPORT_PHONE}
+            </Text>
           </View>
         </View>
+      </View>
+      <View style={s.closing}>
+        <Text style={s.closingLine}>Eén aanspreekpunt voor al je ICT.</Text>
+        <Text style={s.tagline}>
+          Dat is <Text style={{ fontStyle: 'italic', color: C.blue }}>Easy</Text>.
+        </Text>
+      </View>
+    </View>
+  )
 
-        {/* Participants */}
-        {content.participants.length > 0 && (
-          <View style={styles.sectionBlock} wrap={false}>
-            <Text style={styles.sectionEyebrow}>02 Deelnemers</Text>
-            <Text style={styles.sectionTitle}>Aan tafel</Text>
-            {content.participants.map((p, i) => (
-              <View key={i} style={styles.participantRow}>
-                <Text style={{ ...styles.avatar, backgroundColor: ACCENTS[i % ACCENTS.length] }}>
-                  {initials(p.name || '?')}
-                </Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.participantName}>{p.name || '—'}</Text>
-                  <Text style={styles.participantMeta}>
-                    {[p.role, p.company].filter(Boolean).join(' · ')}
-                  </Text>
-                </View>
-              </View>
-            ))}
+  return (
+    <Document
+      title={cover.title}
+      author={cover.byValue}
+      subject={`${cover.eyebrow} · ${cover.forValue}`}
+      creator="Easy Office Online"
+      producer="Easy Office Online"
+    >
+      <Page size="A4" style={s.coverPage}>
+        <View style={s.coverInner}>
+          <Image src={LOGO_WHITE_DATA_URL} style={{ height: 30, width: 30 * LOGO_RATIO }} />
+
+          <View>
+            <View style={s.coverStrip}>
+              {[C.blue, C.green, C.yellow, C.orange].map((color) => (
+                <View key={color} style={[s.coverStripBar, { backgroundColor: color }]} />
+              ))}
+            </View>
+            <Text style={s.coverEyebrow}>{cover.eyebrow}</Text>
+            <Text style={s.coverTitle}>{cover.title}</Text>
+            {cover.subtitle ? <Text style={s.coverSubtitle}>{cover.subtitle}</Text> : null}
           </View>
-        )}
 
-        <PageFooter clientName={clientName} />
+          <View>
+            <View style={s.coverMeta}>
+              {[
+                ['Voor', cover.forValue],
+                ['Opgesteld door', cover.byValue],
+                ['Datum', cover.dateText],
+              ].map(([label, value]) => (
+                <View key={label} style={s.coverMetaCol}>
+                  <Text style={s.coverMetaLabel}>{label}</Text>
+                  <Text style={s.coverMetaValue}>{value || '—'}</Text>
+                </View>
+              ))}
+            </View>
+            {cover.footer ? <Text style={s.coverFooter}>{cover.footer}</Text> : null}
+          </View>
+        </View>
       </Page>
 
-      {/* Propositie & Highlights */}
-      <Page size="A4" style={styles.page}>
-        <PageHeader title={`${clientName} · ${dateLong}`} />
-
-        {content.proposition && (
-          <View style={styles.sectionBlock}>
-            <Text style={styles.sectionEyebrow}>03 Propositie</Text>
-            <Text style={styles.sectionTitle}>Wat Easy Office Online biedt</Text>
-            <Text style={styles.paragraph}>{content.proposition}</Text>
-          </View>
-        )}
-
-        {content.highlights.length > 0 && (
-          <View style={styles.sectionBlock}>
-            <Text style={styles.sectionEyebrow}>04 Gesprekshighlights</Text>
-            <Text style={styles.sectionTitle}>Wat er is besproken</Text>
-            {content.highlights.map((h, i) => (
-              <View
-                key={i}
-                style={{ ...styles.card, borderLeftColor: ACCENTS[i % ACCENTS.length] }}
-                wrap={false}
-              >
-                <Text style={styles.cardTitle}>{h.title}</Text>
-                <Text style={styles.cardBody}>{h.content}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-
-        {content.collaboration && (
-          <View style={styles.sectionBlock} wrap={false}>
-            <Text style={styles.sectionEyebrow}>05 Samenwerking</Text>
-            <Text style={styles.sectionTitle}>Hoe we samen verder gaan</Text>
-            <Text style={styles.paragraph}>{content.collaboration}</Text>
-          </View>
-        )}
-
-        <PageFooter clientName={clientName} />
-      </Page>
-
-      {/* Offer + Next Steps */}
-      <Page size="A4" style={styles.page}>
-        <PageHeader title={`${clientName} · ${dateLong}`} />
-
-        {content.offer && (content.offer.items?.length > 0 || content.offer.intro || content.offer.total) && (
-          <View style={styles.sectionBlock}>
-            <Text style={styles.sectionEyebrow}>06 Offerte</Text>
-            <Text style={styles.sectionTitle}>Ons voorstel</Text>
-            {content.offer.intro && (
-              <Text style={{ ...styles.paragraph, marginBottom: 10 }}>{content.offer.intro}</Text>
-            )}
-
-            {content.offer.items && content.offer.items.length > 0 && (
-              <View style={styles.offerTable}>
-                <View style={styles.offerHeaderRow}>
-                  <Text style={{ ...styles.offerHeaderCell, flex: 3 }}>Dienst</Text>
-                  <Text style={{ ...styles.offerHeaderCell, flex: 1, textAlign: 'right' }}>Prijs</Text>
-                </View>
-                {content.offer.items.map((item, i) => (
-                  <View
-                    key={i}
-                    style={{ ...styles.offerRow, ...(i % 2 === 0 ? styles.offerRowAlt : {}) }}
-                  >
-                    <Text style={{ ...styles.offerCell, flex: 3 }}>{item.description}</Text>
-                    <Text style={{ ...styles.offerCell, flex: 1, textAlign: 'right', fontFamily: 'Helvetica-Bold', color: COLORS.marine }}>
-                      {item.price}
-                    </Text>
-                  </View>
-                ))}
-                {content.offer.total && (
-                  <View style={styles.offerTotalRow}>
-                    <Text style={{ ...styles.offerTotalCell, flex: 3 }}>Totaal</Text>
-                    <Text style={{ ...styles.offerTotalCell, flex: 1, textAlign: 'right' }}>
-                      {content.offer.total}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            )}
-
-            {content.offer.validity && (
-              <Text style={{ ...styles.paragraph, marginTop: 10, color: COLORS.gray500, fontSize: 9 }}>
-                {content.offer.validity}
-              </Text>
-            )}
-          </View>
-        )}
-
-        {(content.nextSteps.length > 0 || content.actionItems.length > 0) && (
-          <View style={styles.sectionBlock}>
-            <Text style={styles.sectionEyebrow}>07 Volgende stappen</Text>
-            <Text style={styles.sectionTitle}>Zo gaan we door</Text>
-
-            {content.nextSteps.map((s, i) => (
-              <View key={i} style={styles.stepRow} wrap={false}>
-                <Text style={styles.stepNumber}>{i + 1}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 10, color: COLORS.marine, fontFamily: 'Helvetica-Bold' }}>
-                    {s.step}
-                  </Text>
-                  <View style={{ flexDirection: 'row', marginTop: 3 }}>
-                    {s.date ? <Text style={styles.chip}>📅 {s.date}</Text> : null}
-                    {s.owner ? (
-                      <Text style={{ fontSize: 8, color: COLORS.gray500 }}>👤 {s.owner}</Text>
-                    ) : null}
-                  </View>
-                </View>
-              </View>
-            ))}
-
-            {content.actionItems.length > 0 && (
-              <View style={{ marginTop: 12 }}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: COLORS.marine,
-                    fontFamily: 'Helvetica-Bold',
-                    marginBottom: 6,
-                  }}
-                >
-                  Actiepunten
-                </Text>
-                {content.actionItems.map((a, i) => (
-                  <View
-                    key={i}
-                    style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 5 }}
-                    wrap={false}
-                  >
-                    <Text style={styles.actionCheckbox}>✓</Text>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 10, color: COLORS.gray700 }}>{a.action}</Text>
-                      <Text style={{ fontSize: 8, color: COLORS.gray500, marginTop: 1 }}>
-                        {[a.owner && `👤 ${a.owner}`, a.deadline && `📅 ${a.deadline}`]
-                          .filter(Boolean)
-                          .join('  ·  ')}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
-
-            {bookingUrl && (
-              <View style={styles.bookingBox}>
-                <Text style={styles.bookingTitle}>Vervolgafspraak inplannen</Text>
-                <Text style={styles.bookingBody}>
-                  Direct een tijdslot kiezen via onze online agenda.
-                </Text>
-                <Text style={styles.bookingLink}>{bookingUrl}</Text>
-              </View>
-            )}
-          </View>
-        )}
-
-        <PageFooter clientName={clientName} />
-      </Page>
-
-      {/* Contact */}
-      <Page size="A4" style={styles.page}>
-        <PageHeader title={`${clientName} · ${dateLong}`} />
-
-        <View style={styles.sectionBlock}>
-          <Text style={styles.sectionEyebrow}>08 Contact</Text>
-          <Text style={styles.sectionTitle}>Vragen? Neem gerust contact op</Text>
-
-          <View style={styles.contactBox}>
-            <Text style={styles.contactName}>{content.contact.name || 'Easy Office Online'}</Text>
-            {content.contact.role && <Text style={styles.contactRole}>{content.contact.role}</Text>}
-            {content.contact.email && (
-              <Text style={styles.contactDetail}>📧  {content.contact.email}</Text>
-            )}
-            {content.contact.phone && (
-              <Text style={styles.contactDetail}>📞  {content.contact.phone}</Text>
-            )}
-            {content.contact.website && (
-              <Text style={styles.contactDetail}>🌐  {content.contact.website}</Text>
-            )}
-          </View>
-
-          <Text
-            style={{
-              marginTop: 30,
-              fontSize: 9,
-              color: COLORS.gray500,
-              textAlign: 'center',
-              lineHeight: 1.6,
-            }}
-          >
-            Dit gespreksverslag is opgesteld naar aanleiding van ons gesprek op {dateLong}.
-            Voor vragen of aanpassingen: reageer op de e-mail waarmee je dit rapport hebt ontvangen.
+      <Page size="A4" style={s.page}>
+        <View fixed style={s.header}>
+          <Image src={LOGO_COLOR_DATA_URL} style={{ height: 15, width: 15 * LOGO_RATIO }} />
+          <Text style={s.headerText}>
+            {cover.eyebrow} · {cover.forValue}
           </Text>
         </View>
+        <View fixed style={s.footer}>
+          <Text>
+            Easy Office Online · {EOO_SUPPORT_EMAIL} · {EOO_SUPPORT_PHONE}
+          </Text>
+          <Text render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`} />
+        </View>
 
-        <PageFooter clientName={clientName} />
+        {blocks}
       </Page>
     </Document>
   )
 }
 
-export async function renderReportPDF(props: PDFProps): Promise<Buffer> {
-  return renderToBuffer(<ReportPDF {...props} />)
+export async function renderReportPDF(view: ReportView): Promise<Buffer> {
+  // Direct aanroepen geeft het <Document>-element terug dat renderToBuffer verwacht.
+  return renderToBuffer(ReportPDF({ view }))
 }
