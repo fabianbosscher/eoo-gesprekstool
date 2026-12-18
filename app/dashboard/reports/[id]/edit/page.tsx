@@ -4,12 +4,16 @@ import { useEffect, useState, use } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import type { ReportContent, ReportParticipant, ReportHighlight } from '@/lib/types'
+import type { ReportContent, TemplateId } from '@/lib/types'
+import { cleanContent, type ReportDraft } from '@/lib/content'
+import { ReportEditor } from '@/components/editor/ReportEditor'
+import { EditorCard } from '@/components/editor/fields'
 import { Logo } from '@/components/Logo'
 
 interface ReportData {
   id: string
   slug: string
+  template: TemplateId
   title: string
   clientName: string
   clientEmail: string
@@ -36,26 +40,12 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
   const router = useRouter()
 
   const [report, setReport] = useState<ReportData | null>(null)
+  const [draft, setDraft] = useState<ReportDraft | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-
-  // Editable fields
-  const [title, setTitle] = useState('')
-  const [clientName, setClientName] = useState('')
-  const [clientEmail, setClientEmail] = useState('')
-  const [meetingDate, setMeetingDate] = useState('')
   const [showBooking, setShowBooking] = useState(false)
-  const [creatorLabel, setCreatorLabel] = useState('')
-  const [summary, setSummary] = useState('')
-  const [keyTakeaways, setKeyTakeaways] = useState<string[]>([])
-  const [participants, setParticipants] = useState<ReportParticipant[]>([])
-  const [highlights, setHighlights] = useState<ReportHighlight[]>([])
-  const [proposition, setProposition] = useState('')
-  const [collaboration, setCollaboration] = useState('')
-
-  // Delen met
   const [editorIds, setEditorIds] = useState<string[]>([])
   const [agents, setAgents] = useState<AgentUser[]>([])
 
@@ -68,26 +58,24 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
     fetch(`/api/reports/${id}`)
       .then((r) => r.json())
       .then((d) => {
-        if (d.report) {
-          setReport(d.report)
-          setTitle(d.report.title)
-          setClientName(d.report.clientName)
-          setClientEmail(d.report.clientEmail)
-          setMeetingDate(
-            d.report.meetingDate ? String(d.report.meetingDate).slice(0, 10) : ''
-          )
-          setShowBooking(d.report.showBooking)
-          setCreatorLabel(d.report.creatorLabel ?? '')
-          setSummary(d.report.content.overview.summary)
-          setKeyTakeaways(d.report.content.overview.keyTakeaways)
-          setParticipants(d.report.content.participants)
-          setHighlights(d.report.content.highlights)
-          setProposition(d.report.content.proposition)
-          setCollaboration(d.report.content.collaboration)
-          setEditorIds(d.report.editorIds ?? [])
+        const r: ReportData | undefined = d.report
+        if (r) {
+          setReport(r)
+          setShowBooking(r.showBooking)
+          setEditorIds(r.editorIds ?? [])
+          setDraft({
+            template: r.template,
+            title: r.title,
+            clientName: r.clientName,
+            clientEmail: r.clientEmail,
+            meetingDate: r.meetingDate ? String(r.meetingDate).slice(0, 10) : '',
+            creatorLabel: r.creatorLabel ?? '',
+            content: r.content,
+          })
         }
         setLoading(false)
       })
+      .catch(() => setLoading(false))
   }, [id, status])
 
   useEffect(() => {
@@ -99,30 +87,21 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
   }, [status])
 
   const sessionUser = session?.user as { id?: string; role?: string } | undefined
-  const isOwner = report && sessionUser?.id === report.userId
+  const isOwner = !!report && sessionUser?.id === report.userId
   const isAdmin = sessionUser?.role === 'admin'
-  const isEditor = report && sessionUser?.id ? report.editorIds.includes(sessionUser.id) : false
+  const isEditor = !!report && !!sessionUser?.id && report.editorIds.includes(sessionUser.id)
   const canEdit = isOwner || isAdmin || isEditor
-  const canManage = isOwner || isAdmin // Alleen owner/admin mag editors beheren
+  const canManage = isOwner || isAdmin
 
   async function handleSave() {
-    if (!report) return
+    if (!report || !draft) return
+    if (!draft.title.trim() || !draft.clientName.trim() || !draft.clientEmail.trim()) {
+      setError('Titel, naam klant en e-mail klant zijn verplicht.')
+      return
+    }
     setSaving(true)
     setSuccess('')
     setError('')
-
-    const updatedContent: ReportContent = {
-      ...report.content,
-      overview: {
-        ...report.content.overview,
-        summary,
-        keyTakeaways: keyTakeaways.filter((k) => k.trim()),
-      },
-      participants: participants.filter((p) => p.name.trim()),
-      highlights: highlights.filter((h) => h.title.trim() || h.content.trim()),
-      proposition,
-      collaboration,
-    }
 
     try {
       const res = await fetch(`/api/reports/${id}`, {
@@ -130,17 +109,18 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           editorIds: canManage ? editorIds : undefined,
-          title,
-          clientName,
-          clientEmail,
-          meetingDate,
+          template: draft.template,
+          title: draft.title,
+          clientName: draft.clientName,
+          clientEmail: draft.clientEmail,
+          meetingDate: draft.meetingDate,
+          creatorLabel: draft.creatorLabel,
           showBooking,
-          creatorLabel,
-          content: updatedContent,
+          content: cleanContent(draft.content),
         }),
       })
       if (!res.ok) throw new Error()
-      setSuccess('Rapport bijgewerkt!')
+      setSuccess('Opgeslagen. De klant ziet de wijzigingen meteen.')
     } catch {
       setError('Er ging iets mis bij het opslaan.')
     } finally {
@@ -156,7 +136,7 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
     )
   }
 
-  if (!report) {
+  if (!report || !draft) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-red-500">Rapport niet gevonden</div>
@@ -172,10 +152,7 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
           <p className="text-gray-500 text-sm mb-4">
             Alleen de agent die dit rapport heeft aangemaakt ({report.user?.name}) of een admin kan het bewerken.
           </p>
-          <Link
-            href="/dashboard"
-            className="text-eoo-blue text-sm hover:underline"
-          >
+          <Link href="/dashboard" className="text-eoo-blue text-sm hover:underline">
             ← Terug naar dashboard
           </Link>
         </div>
@@ -191,117 +168,46 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
             <Logo variant="light" height={32} className="text-white text-xl" />
             <p className="text-eoo-green text-xs mt-0.5">Rapport bewerken</p>
           </div>
-          <Link
-            href="/dashboard"
-            className="text-sm text-gray-400 hover:text-white transition-colors"
-          >
+          <Link href="/dashboard" className="text-sm text-gray-400 hover:text-white transition-colors">
             ← Terug naar dashboard
           </Link>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-6 py-8 space-y-5">
-        {/* Basics */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
-          <h2 className="font-montserrat font-bold text-lg text-eoo-marine">Algemeen</h2>
+      <main className="max-w-4xl mx-auto px-6 py-8 pb-28 space-y-5">
+        <ReportEditor draft={draft} onChange={setDraft} ownerName={report.user?.name ?? ''} />
 
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1">
-              Rapporttitel
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1">
-              Opgesteld door <span className="text-gray-400 font-normal">(zoals getoond op rapport & PDF)</span>
-            </label>
-            <input
-              type="text"
-              value={creatorLabel}
-              onChange={(e) => setCreatorLabel(e.target.value)}
-              placeholder={report.user?.name ?? ''}
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-            />
-            <p className="text-xs text-gray-400 mt-1">
-              Laat leeg om automatisch de aanmaker ({report.user?.name}) te tonen. Vul een andere naam of tekst in om die te tonen (bijv. &quot;Fabián &amp; René&quot;).
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">
-                Naam klant
-              </label>
-              <input
-                type="text"
-                value={clientName}
-                onChange={(e) => setClientName(e.target.value)}
-                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">
-                Datum gesprek
-              </label>
-              <input
-                type="date"
-                value={meetingDate}
-                onChange={(e) => setMeetingDate(e.target.value)}
-                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">
-                E-mail klant
-              </label>
-              <input
-                type="email"
-                value={clientEmail}
-                onChange={(e) => setClientEmail(e.target.value)}
-                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-              />
-            </div>
-          </div>
-
-          <label className="flex items-center gap-3 pt-1">
+        <EditorCard title="Vervolgafspraak">
+          <label className="flex items-start gap-3">
             <input
               type="checkbox"
               checked={showBooking}
               onChange={(e) => setShowBooking(e.target.checked)}
-              className="w-4 h-4 accent-eoo-blue"
+              className="w-4 h-4 accent-eoo-blue mt-0.5"
             />
             <span className="text-sm text-gray-600">
-              Toon &quot;Vervolgafspraak inplannen&quot;-knop in het rapport
+              Toon &quot;Vervolgafspraak inplannen&quot; in het verslag
               {!report.user?.bookingUrl && (
                 <span className="block text-xs text-red-500 mt-0.5">
-                  Let op: je hebt nog geen Bookings-link ingesteld in{' '}
-                  <Link href="/dashboard/settings" className="underline">Instellingen</Link>.
+                  De eigenaar heeft nog geen Bookings-link ingesteld in{' '}
+                  <Link href="/dashboard/settings" className="underline">
+                    Instellingen
+                  </Link>
+                  .
                 </span>
               )}
             </span>
           </label>
-        </div>
+        </EditorCard>
 
-        {/* Delen met */}
-        {canManage && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
-            <div>
-              <h2 className="font-montserrat font-bold text-lg text-eoo-marine">Delen met collega&apos;s</h2>
-              <p className="text-xs text-gray-400 mt-1">
-                Gedeelde collega&apos;s kunnen dit rapport óók bewerken. Verwijderen kan alleen door de eigenaar of een admin.
-              </p>
-            </div>
-
+        {canManage ? (
+          <EditorCard
+            title="Delen met collega's"
+            description="Gedeelde collega's kunnen dit rapport ook bewerken. Verwijderen kan alleen de eigenaar of een admin."
+          >
             <div className="text-xs text-gray-500 bg-gray-50 rounded-lg p-3">
               <span className="font-semibold text-eoo-marine">Eigenaar:</span> {report.user?.name}
             </div>
-
             <div className="space-y-2">
               {agents
                 .filter((a) => a.id !== report.userId)
@@ -311,21 +217,17 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
                     <label
                       key={agent.id}
                       className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border cursor-pointer transition-colors ${
-                        checked
-                          ? 'border-eoo-blue bg-blue-50/60'
-                          : 'border-gray-200 hover:border-gray-300'
+                        checked ? 'border-eoo-blue bg-blue-50/60' : 'border-gray-200 hover:border-gray-300'
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setEditorIds([...editorIds, agent.id])
-                          } else {
-                            setEditorIds(editorIds.filter((id) => id !== agent.id))
-                          }
-                        }}
+                        onChange={(e) =>
+                          setEditorIds(
+                            e.target.checked ? [...editorIds, agent.id] : editorIds.filter((x) => x !== agent.id)
+                          )
+                        }
                         className="w-4 h-4 accent-eoo-blue"
                       />
                       <div className="flex-1">
@@ -346,231 +248,48 @@ export default function EditReportPage({ params }: { params: Promise<{ id: strin
                 <p className="text-sm text-gray-400">Er zijn geen andere collega&apos;s om mee te delen.</p>
               )}
             </div>
-          </div>
-        )}
-
-        {/* Alleen-lezen weergave voor editors (kunnen niet zelf beheren) */}
-        {!canManage && report.editors.length > 0 && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-3">
-            <div>
-              <h2 className="font-montserrat font-bold text-lg text-eoo-marine">Gedeeld rapport</h2>
-              <p className="text-xs text-gray-400 mt-1">
-                Dit rapport is met jou gedeeld. Je kunt bewerken, maar niet verwijderen of de deel-lijst wijzigen.
-              </p>
-            </div>
-            <div className="text-xs text-gray-500 bg-gray-50 rounded-lg p-3">
-              <span className="font-semibold text-eoo-marine">Eigenaar:</span> {report.user?.name}
-            </div>
-          </div>
-        )}
-
-        {/* Samenvatting */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
-          <h2 className="font-montserrat font-bold text-lg text-eoo-marine">Samenvatting</h2>
-          <textarea
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            rows={4}
-            className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm resize-none"
-          />
-
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Key Takeaways
-            </label>
-            <div className="space-y-2">
-              {keyTakeaways.map((t, i) => (
-                <div key={i} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={t}
-                    onChange={(e) => {
-                      const next = [...keyTakeaways]
-                      next[i] = e.target.value
-                      setKeyTakeaways(next)
-                    }}
-                    className="flex-1 px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setKeyTakeaways(keyTakeaways.filter((_, idx) => idx !== i))}
-                    className="text-red-400 hover:text-red-600 px-3 text-sm"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => setKeyTakeaways([...keyTakeaways, ''])}
-                className="text-eoo-blue text-sm hover:underline"
-              >
-                + Takeaway toevoegen
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Deelnemers */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
-          <h2 className="font-montserrat font-bold text-lg text-eoo-marine">Deelnemers</h2>
-          <div className="space-y-3">
-            {participants.map((p, i) => (
-              <div key={i} className="grid grid-cols-12 gap-2">
-                <input
-                  type="text"
-                  placeholder="Naam"
-                  value={p.name}
-                  onChange={(e) => {
-                    const next = [...participants]
-                    next[i] = { ...next[i], name: e.target.value }
-                    setParticipants(next)
-                  }}
-                  className="col-span-4 px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Functie"
-                  value={p.role}
-                  onChange={(e) => {
-                    const next = [...participants]
-                    next[i] = { ...next[i], role: e.target.value }
-                    setParticipants(next)
-                  }}
-                  className="col-span-4 px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Bedrijf"
-                  value={p.company}
-                  onChange={(e) => {
-                    const next = [...participants]
-                    next[i] = { ...next[i], company: e.target.value }
-                    setParticipants(next)
-                  }}
-                  className="col-span-3 px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => setParticipants(participants.filter((_, idx) => idx !== i))}
-                  className="col-span-1 text-red-400 hover:text-red-600 text-sm"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              onClick={() =>
-                setParticipants([...participants, { name: '', role: '', company: '' }])
-              }
-              className="text-eoo-blue text-sm hover:underline"
+          </EditorCard>
+        ) : (
+          report.editors.length > 0 && (
+            <EditorCard
+              title="Gedeeld rapport"
+              description="Dit rapport is met jou gedeeld. Je kunt bewerken, maar niet verwijderen of de deel-lijst wijzigen."
             >
-              + Deelnemer toevoegen
-            </button>
-          </div>
-        </div>
-
-        {/* Highlights */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
-          <h2 className="font-montserrat font-bold text-lg text-eoo-marine">
-            Gesprekshighlights
-          </h2>
-          <p className="text-xs text-gray-400">
-            Categorieën: Algemeen, Telefonie, Internet, Netwerk, Werkplekken, Overig.
-          </p>
-          <div className="space-y-3">
-            {highlights.map((h, i) => (
-              <div key={i} className="border border-gray-100 rounded-xl p-3 space-y-2">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="Categorie (bijv. Telefonie)"
-                    value={h.title}
-                    onChange={(e) => {
-                      const next = [...highlights]
-                      next[i] = { ...next[i], title: e.target.value }
-                      setHighlights(next)
-                    }}
-                    className="flex-1 px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm font-semibold"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setHighlights(highlights.filter((_, idx) => idx !== i))}
-                    className="text-red-400 hover:text-red-600 px-2 text-sm"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <textarea
-                  value={h.content}
-                  onChange={(e) => {
-                    const next = [...highlights]
-                    next[i] = { ...next[i], content: e.target.value }
-                    setHighlights(next)
-                  }}
-                  rows={3}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm resize-none"
-                />
+              <div className="text-xs text-gray-500 bg-gray-50 rounded-lg p-3">
+                <span className="font-semibold text-eoo-marine">Eigenaar:</span> {report.user?.name}
               </div>
-            ))}
-            <button
-              type="button"
-              onClick={() => setHighlights([...highlights, { title: '', content: '' }])}
-              className="text-eoo-blue text-sm hover:underline"
-            >
-              + Highlight toevoegen
-            </button>
-          </div>
-        </div>
-
-        {/* Propositie + samenwerking */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1">
-              EOO Propositie
-            </label>
-            <textarea
-              value={proposition}
-              onChange={(e) => setProposition(e.target.value)}
-              rows={4}
-              className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm resize-none"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1">Samenwerking</label>
-            <textarea
-              value={collaboration}
-              onChange={(e) => setCollaboration(e.target.value)}
-              rows={4}
-              className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm resize-none"
-            />
-          </div>
-        </div>
-
-        {error && <p className="text-red-500 text-sm bg-red-50 px-4 py-3 rounded-lg">{error}</p>}
-        {success && (
-          <p className="text-green-700 text-sm bg-green-50 px-4 py-3 rounded-lg">{success}</p>
+            </EditorCard>
+          )
         )}
+      </main>
 
-        <div className="flex gap-3 sticky bottom-4">
+      <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 px-6 py-3 z-30">
+        <div className="max-w-4xl mx-auto flex items-center gap-3">
           <a
             href={`/view/${report.slug}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="border border-gray-200 bg-white text-gray-600 font-montserrat font-bold py-3 px-6 rounded-xl hover:bg-gray-50 text-sm"
+            className="border border-gray-200 bg-white text-gray-600 font-montserrat font-bold py-2.5 px-5 rounded-xl hover:bg-gray-50 text-sm"
           >
-            Bekijk live →
+            Bekijk live
           </a>
+          <a
+            href={`/api/reports/${report.id}/pdf`}
+            className="border border-gray-200 bg-white text-gray-600 font-montserrat font-bold py-2.5 px-5 rounded-xl hover:bg-gray-50 text-sm"
+          >
+            PDF
+          </a>
+          {error && <p className="text-red-500 text-sm flex-1">{error}</p>}
+          {success && <p className="text-green-700 text-sm flex-1">{success}</p>}
           <button
             onClick={handleSave}
             disabled={saving}
-            className="flex-1 bg-eoo-blue text-white font-montserrat font-bold py-3 rounded-xl hover:bg-blue-600 disabled:opacity-50 text-sm"
+            className="ml-auto bg-eoo-blue text-white font-montserrat font-bold py-2.5 px-6 rounded-xl hover:bg-blue-600 disabled:opacity-50 text-sm"
           >
             {saving ? 'Opslaan...' : 'Wijzigingen opslaan'}
           </button>
         </div>
-      </main>
+      </div>
     </div>
   )
 }

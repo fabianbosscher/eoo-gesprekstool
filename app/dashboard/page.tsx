@@ -5,11 +5,19 @@ import { useSession, signOut } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { formatDateNL } from '@/lib/dates'
+import { getTemplate } from '@/lib/templates'
 import { Logo } from '@/components/Logo'
+
+const TEMPLATE_BADGE: Record<string, string> = {
+  kennismaking: 'bg-eoo-blue/10 text-eoo-blue',
+  sitesurvey: 'bg-eoo-orange/15 text-eoo-orange',
+  evaluatie: 'bg-eoo-violet/25 text-eoo-marine',
+}
 
 interface Report {
   id: string
   slug: string
+  template: string
   title: string
   clientName: string
   clientEmail: string
@@ -74,7 +82,7 @@ export default function DashboardPage() {
               href="/dashboard/contacts"
               className="text-sm text-gray-400 hover:text-white transition-colors"
             >
-              Contacten
+              Namen &amp; woorden
             </Link>
             <Link
               href="/dashboard/settings"
@@ -151,6 +159,13 @@ export default function DashboardPage() {
                       <h3 className="font-montserrat font-bold text-eoo-marine truncate">
                         {report.title}
                       </h3>
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full shrink-0 font-semibold ${
+                          TEMPLATE_BADGE[getTemplate(report.template).id]
+                        }`}
+                      >
+                        {getTemplate(report.template).shortLabel}
+                      </span>
                       {expired ? (
                         <span className="text-xs bg-red-100 text-red-600 px-2 py-0.5 rounded-full shrink-0">
                           Verlopen

@@ -11,6 +11,7 @@ interface Profile {
   name: string
   email: string
   jobTitle: string | null
+  phone: string | null
   bookingUrl: string | null
 }
 
@@ -21,6 +22,7 @@ export default function SettingsPage() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [name, setName] = useState('')
   const [jobTitle, setJobTitle] = useState('')
+  const [phone, setPhone] = useState('')
   const [bookingUrl, setBookingUrl] = useState('')
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState('')
@@ -47,6 +49,7 @@ export default function SettingsPage() {
             setProfile(d.user)
             setName(d.user.name)
             setJobTitle(d.user.jobTitle ?? '')
+            setPhone(d.user.phone ?? '')
             setBookingUrl(d.user.bookingUrl ?? '')
           }
         })
@@ -104,7 +107,7 @@ export default function SettingsPage() {
       const res = await fetch('/api/profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, jobTitle, bookingUrl }),
+        body: JSON.stringify({ name, jobTitle, phone, bookingUrl }),
       })
       if (!res.ok) throw new Error()
       const data = await res.json()
@@ -180,6 +183,20 @@ export default function SettingsPage() {
               value={profile.email}
               disabled
               className="w-full px-4 py-2.5 border border-gray-200 rounded-xl bg-gray-50 text-gray-500 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-gray-700 mb-1">Telefoonnummer</label>
+            <p className="text-xs text-gray-400 mb-2">
+              Komt samen met je naam, functie en e-mail op de contactpagina van je verslagen.
+            </p>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="bijv. 06 12 34 56 78"
+              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
             />
           </div>
 

@@ -14,6 +14,12 @@ interface Contact {
   notes: string | null
 }
 
+interface Correction {
+  id: string
+  wrong: string
+  correct: string
+}
+
 export default function ContactsPage() {
   const { status } = useSession()
   const router = useRouter()
@@ -33,6 +39,12 @@ export default function ContactsPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState<Partial<Contact>>({})
 
+  // Woordcorrecties
+  const [corrections, setCorrections] = useState<Correction[]>([])
+  const [wrong, setWrong] = useState('')
+  const [correct, setCorrect] = useState('')
+  const [correctionError, setCorrectionError] = useState('')
+
   useEffect(() => {
     if (status === 'unauthenticated') router.push('/login')
   }, [status, router])
@@ -45,7 +57,38 @@ export default function ContactsPage() {
         setContacts(d.contacts ?? [])
         setLoading(false)
       })
+    fetch('/api/corrections')
+      .then((r) => r.json())
+      .then((d) => setCorrections(d.corrections ?? []))
+      .catch(() => setCorrections([]))
   }, [status])
+
+  async function handleAddCorrection(e: React.FormEvent) {
+    e.preventDefault()
+    setCorrectionError('')
+    const res = await fetch('/api/corrections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wrong, correct }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      setCorrectionError(data.error ?? 'Toevoegen mislukt')
+      return
+    }
+    setCorrections((prev) =>
+      [...prev.filter((c) => c.id !== data.correction.id), data.correction].sort((a, b) =>
+        a.wrong.localeCompare(b.wrong)
+      )
+    )
+    setWrong('')
+    setCorrect('')
+  }
+
+  async function handleDeleteCorrection(id: string) {
+    await fetch(`/api/corrections/${id}`, { method: 'DELETE' })
+    setCorrections((prev) => prev.filter((c) => c.id !== id))
+  }
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
@@ -116,7 +159,7 @@ export default function ContactsPage() {
         <div className="max-w-5xl mx-auto flex items-center justify-between">
           <div>
             <Logo variant="light" height={32} className="text-white text-xl" />
-            <p className="text-eoo-green text-xs mt-0.5">Bekende contactpersonen</p>
+            <p className="text-eoo-green text-xs mt-0.5">Namen &amp; woorden</p>
           </div>
           <Link href="/dashboard" className="text-sm text-gray-400 hover:text-white transition-colors">
             ← Terug naar dashboard
@@ -309,6 +352,65 @@ export default function ContactsPage() {
             </table>
           </div>
         )}
+
+        {/* Woordcorrecties */}
+        <section className="bg-white rounded-2xl border border-gray-100 border-l-4 border-l-eoo-yellow p-6 space-y-4">
+          <div>
+            <h3 className="font-montserrat font-bold text-lg text-eoo-marine">Woordcorrecties</h3>
+            <p className="text-sm text-gray-500 mt-1">
+              Woorden die de spraakherkenning vaak verkeerd verstaat. Ze worden in elke nieuwe transcriptie
+              automatisch rechtgezet voordat Claude het verslag maakt. Je voegt ze ook toe vanuit de woordcontrole
+              in een verslag.
+            </p>
+          </div>
+
+          <form onSubmit={handleAddCorrection} className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={wrong}
+              onChange={(e) => setWrong(e.target.value)}
+              placeholder="Verstaan als, bijv. Renee Mets"
+              className="flex-1 min-w-[180px] px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
+            />
+            <input
+              type="text"
+              value={correct}
+              onChange={(e) => setCorrect(e.target.value)}
+              placeholder="Moet zijn, bijv. René Metz"
+              className="flex-1 min-w-[180px] px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-eoo-blue text-sm"
+            />
+            <button
+              type="submit"
+              disabled={!wrong.trim() || !correct.trim()}
+              className="bg-eoo-blue text-white font-montserrat font-bold px-5 py-2.5 rounded-xl hover:bg-blue-600 transition-colors disabled:opacity-50 text-sm"
+            >
+              Toevoegen
+            </button>
+          </form>
+          {correctionError && (
+            <p className="text-red-500 text-sm bg-red-50 px-4 py-3 rounded-lg">{correctionError}</p>
+          )}
+
+          {corrections.length === 0 ? (
+            <p className="text-sm text-gray-400">Nog geen woordcorrecties.</p>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {corrections.map((c) => (
+                <li key={c.id} className="flex items-center gap-3 py-2.5 text-sm">
+                  <span className="text-gray-500 line-through decoration-gray-300">{c.wrong}</span>
+                  <span className="text-gray-300">→</span>
+                  <span className="font-semibold text-eoo-marine">{c.correct}</span>
+                  <button
+                    onClick={() => handleDeleteCorrection(c.id)}
+                    className="ml-auto text-sm text-red-400 hover:text-red-600"
+                  >
+                    Verwijderen
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </main>
     </div>
   )
